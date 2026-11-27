@@ -148,6 +148,7 @@
   const roster = new Map();          // id → presence
   const topicBase = 'pickle-office/v1/' + ROOM;
   const T_STATE = topicBase + '/state';
+  const T_SYNC = topicBase + '/sync';
   const T_USERS = topicBase + '/u';
   const T_MY = T_USERS + '/' + clientId;
   const LS_STATE = 'pjo_state_' + ROOM;
@@ -263,8 +264,11 @@
       setStatus('online', '실시간 연결됨 · ' + b.label);
       c.subscribe(T_STATE, { qos: 0 });
       c.subscribe(T_USERS + '/+', { qos: 0 });
+      c.subscribe(T_SYNC, { qos: 0 });
       publishPresence(true);
       scheduleInitialSync();
+      setTimeout(requestSync, 900);
+      setTimeout(function () { if (!gotInitialState) requestSync(); }, 3200);
       renderPeople(); renderStatusLine();
     });
     c.on('message', onMqttMessage);
@@ -286,6 +290,9 @@
       if (doc.chat.length || doc.pins.length || doc.tasks.length) publishState(0);
     }, 1600);
   }
+  function requestSync() {
+    if (net.mode === 'mqtt') mqttPublish(T_SYNC, { from: clientId, at: Date.now() }, false);
+  }
   let gotInitialState = false;
   function scheduleMqtt(delay) {
     clearTimeout(net.mqttTimer);
@@ -304,6 +311,10 @@
       gotInitialState = true;
       net.lastStateFromNet = Date.now();
       applyIncomingState(data);
+    } else if (topic === T_SYNC) {
+      if (data.from && data.from !== clientId) {
+        setTimeout(function () { publishState(0, true); }, 200 + Math.random() * 400);
+      }
     } else if (topic.indexOf(T_USERS + '/') === 0) {
       const id = topic.slice((T_USERS + '/').length);
       if (!id || id === clientId) return;
@@ -417,7 +428,7 @@
     if (mergedJSON !== incomingJSON) publishState(500);
   }
 
-  function publishState(delay) {
+  function publishState(delay, force) {
     clearTimeout(statePublishTimer);
     const go = function () {
       doc.ts = Date.now();
@@ -426,7 +437,7 @@
         del: doc.del || { pins: [], tasks: [] }, ts: doc.ts, by: me ? me.name : ''
       };
       const j = JSON.stringify(payload);
-      if (j === lastStateJSON) return;
+      if (j === lastStateJSON && !force) return;
       if (net.mode === 'mqtt') {
         if (mqttPublish(T_STATE, payload, true)) lastStateJSON = j;
       } else if (net.mode === 'firebase') {
