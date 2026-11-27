@@ -569,7 +569,7 @@
   function aiPresence() {
     return {
       id: aiId(), name: aiName(), style: AI_STYLE, color: AI_COLOR,
-      exp: aiBusy ? 'focus' : 'smile', x: 64, y: 34, area: 'work',
+      exp: aiBusy ? 'focus' : 'smile', x: 64, y: 69, area: 'lounge',
       status: aiBusy ? 'AI · 답변 작성 중' : 'AI 비서 · 대기 중',
       at: Date.now(), ai: true
     };
