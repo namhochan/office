@@ -59,9 +59,9 @@
       client.subscribe(t, { qos: 0 });
       client.publish('pickle-office/v1/' + room + '/probe', JSON.stringify({ hello: 'probe', at: Date.now() }), { retain: false });
     });
-    client.on('message', function (topic, payload) {
+    client.on('message', function (topic, payload, packet) {
       var s = payload.toString();
-      var tag = payload.retain ? 'RETAIN' : 'live';
+      var tag = (packet && packet.retain) ? 'RETAIN' : 'live';
       add('', '[' + tag + '] ' + topic + '  (' + s.length + 'B)\n    ' + s.slice(0, 700));
     });
     client.on('error', function (e) { add('e', 'ERROR ' + e.message); });
