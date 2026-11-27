@@ -49,14 +49,17 @@
 
 ## 실시간 동기화 방식
 
-1. **기본 — MQTT over WebSocket (공용 브로커)**
+1. **기본 — Firebase Realtime Database (자동 연결)**
+   - 별도 설정 없이 `https://pickle-office-db-default-rtdb.asia-southeast1.firebasedatabase.app` 에 바로 붙습니다(REST + SSE 스트리밍).
+   - 경로: `pickleOffice/<방코드>/state.json`, `pickleOffice/<방코드>/users/<클라이언트ID>.json`
+   - `⚙️ DB 설정`에서 다른 Firebase URL을 넣거나 MQTT 공용 브로커로 전환할 수 있습니다.
+2. **선택 — MQTT over WebSocket (공용 브로커)**
+   - `⚙️ DB 설정` → 「MQTT 공용 브로커로 전환」을 누른 경우에만 사용합니다(`pjo_mode=mqtt`).
    - `wss://broker.emqx.io:8084/mqtt` (1순위) → `wss://broker.hivemq.com:8884/mqtt` (폴백)
    - 토픽: `pickle-office/v1/<방코드>/state` (채팅·안건·일감·명단, `retain: true`로 방 상태 유지)
    - 접속 표시: `pickle-office/v1/<방코드>/u/<클라이언트ID>` (5초 하트비트, 24초 만료, 빈 메시지로 퇴장)
    - 동기화 요청: `pickle-office/v1/<방코드>/sync` (`{"from":"<id>"}` 발행 시 각 피클이 상태를 재발행)
    - 가입·결제 없이 즉시 여러 기기에서 같은 방을 공유합니다.
-2. **선택 — 내 Firebase Realtime Database**
-   - 우측 상단 `⚙️ DB 설정`에서 본인 RTDB URL(`https://….firebaseio.com`)을 넣으면 그 DB로 전환됩니다(REST + SSE 스트리밍).
 3. **백업 — localStorage**
    - 연결이 끊겨도 마지막 상태가 브라우저에 남고, 다시 연결되면 병합됩니다.
    - 모든 항목은 `id + 타임스탬프` 기준으로 병합되어 동시 편집·재접속에도 유지됩니다.
