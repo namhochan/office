@@ -201,9 +201,10 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 clamp(12px, 3vw, 28px) 40px
 /* 방금 온 채팅 요약 말풍선 */
 .ch .say {
   position: absolute; left: 50%; bottom: calc(100% + 26px); transform: translate(-50%, 0);
+  width: max-content; max-width: min(190px, 52vw);
   background: #fffef7; border: 2.5px solid var(--brand-2); border-radius: 12px;
   padding: 4px 9px; font-size: 11.5px; font-weight: 700; color: var(--ink);
-  max-width: 190px; white-space: normal; word-break: break-word; text-align: center;
+  white-space: normal; word-break: break-word; text-align: center; line-height: 1.35;
   box-shadow: 0 3px 0 rgba(124, 92, 255, .18); z-index: 8;
   animation: saypop .22s ease;
 }
