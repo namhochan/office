@@ -1691,11 +1691,20 @@
       }
     });
 
-    window.addEventListener('pagehide', function () {
+    window.addEventListener('pagehide', function (e) {
       if (net.mode === 'mqtt' && net.mqtt && net.mqtt.connected) {
         try { net.mqtt.publish(T_MY, '', { qos: 0, retain: true }); } catch (err) { /* */ }
         if (aiOn()) { try { net.mqtt.publish(T_USERS + '/' + aiId(), '', { qos: 0, retain: true }); } catch (err) { /* */ } }
+        return;
       }
+      /* Firebase: 떠날 때 내 참여 표시를 지워 유령 캐릭터가 DB에 쌓이지 않게 한다.
+         (뒤로가기 캐시로 잠시 숨는 경우는 지우지 않는다) */
+      if (net.mode !== 'firebase' || !fb.url || (e && e.persisted)) return;
+      const base = fb.url.replace(/\/+$/, '') + '/pickleOffice/' + ROOM + '/users/';
+      const ids = [clientId].concat(aiOn() ? [aiId()] : []);
+      ids.forEach(function (id) {
+        try { fetch(base + encodeURIComponent(id) + '.json', { method: 'DELETE', keepalive: true }).catch(function () { /* */ }); } catch (err) { /* */ }
+      });
     });
   }
 
