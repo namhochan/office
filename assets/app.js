@@ -1,0 +1,936 @@
+/* ══════════════════════════════════════════════════════════════
+   피클 합동 비서실 — 실시간 공동 오피스
+   · 실시간 동기화: MQTT over WSS (EMQX 공용 → HiveMQ 폴백, retain)
+   · 선택: 사용자 본인 Firebase Realtime Database (REST + SSE)
+   · 백업: localStorage
+   ══════════════════════════════════════════════════════════════ */
+(function () {
+  'use strict';
+
+  /* ───────────── 기본 상수 ───────────── */
+  const CONSONANTS = ['ㅅ', 'ㄱ', 'ㄴ', 'ㄷ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
+  const COLORS = [
+    { v: '#7C5CFF', n: '보라' }, { v: '#FF7A9C', n: '분홍' }, { v: '#FFB020', n: '노랑' },
+    { v: '#2ECC71', n: '초록' }, { v: '#31B0E8', n: '하늘' }, { v: '#F2604F', n: '빨강' },
+    { v: '#00C2A8', n: '민트' }, { v: '#E86CC0', n: '자주' }, { v: '#9C7A54', n: '갈색' },
+    { v: '#5B6B84', n: '남색' }
+  ];
+  const EXPS = [
+    { id: 'smile', n: '미소' }, { id: 'happy', n: '활짝' }, { id: 'focus', n: '집중' },
+    { id: 'sleep', n: '졸림' }, { id: 'surprise', n: '놀람' }, { id: 'wink', n: '윙크' }
+  ];
+  const DEFAULT_PROFILE = { name: '세라', consonant: 'ㅅ', color: '#7C5CFF', exp: 'smile', status: '자동 발행 중' };
+  const AREA_LABEL = {
+    meeting: '회의실에서 회의 중',
+    work: '작업실에서 작업 중',
+    lounge: '휴게존에서 쉬는 중'
+  };
+  const BROKERS = [
+    { label: 'EMQX', url: 'wss://broker.emqx.io:8084/mqtt' },
+    { label: 'HiveMQ', url: 'wss://broker.hivemq.com:8884/mqtt' }
+  ];
+  const PRESENCE_TTL = 24000;
+  const CHAT_MAX = 200;
+
+  /* ───────────── 유틸 ───────────── */
+  const $ = (s, r) => (r || document).querySelector(s);
+  const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  const rid = (p) => (p || 'x') + '_' + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const nowStr = (t) => {
+    const d = new Date(t || Date.now());
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  };
+  function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
+  function unstore(k) { try { localStorage.removeItem(k); } catch (e) { /* */ } }
+  function shade(hex, pct) {
+    const h = hex.replace('#', '');
+    const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
+    let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    const amt = Math.round(255 * (pct / 100));
+    r = clamp(r + amt, 0, 255); g = clamp(g + amt, 0, 255); b = clamp(b + amt, 0, 255);
+    return '#' + [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+  }
+  function toast(msg, ms) {
+    const t = $('#toast');
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => { t.hidden = true; }, ms || 2200);
+  }
+
+  /* ───────────── 캐릭터 아바타 (SVG) ───────────── */
+  function eyesFor(exp) {
+    const ink = '#3a3226';
+    switch (exp) {
+      case 'happy':
+        return `<path d="M34 47 q6 -8 12 0" stroke="${ink}" stroke-width="3.6" fill="none" stroke-linecap="round"/>
+                <path d="M54 47 q6 -8 12 0" stroke="${ink}" stroke-width="3.6" fill="none" stroke-linecap="round"/>`;
+      case 'focus':
+        return `<line x1="34" y1="46" x2="46" y2="46" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>
+                <line x1="54" y1="46" x2="66" y2="46" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`;
+      case 'sleep':
+        return `<path d="M34 46 q6 6 12 0" stroke="${ink}" stroke-width="3.4" fill="none" stroke-linecap="round"/>
+                <path d="M54 46 q6 6 12 0" stroke="${ink}" stroke-width="3.4" fill="none" stroke-linecap="round"/>`;
+      case 'surprise':
+        return `<circle cx="40" cy="45" r="6.4" fill="#fff" stroke="${ink}" stroke-width="2"/>
+                <circle cx="40" cy="45" r="3" fill="${ink}"/>
+                <circle cx="60" cy="45" r="6.4" fill="#fff" stroke="${ink}" stroke-width="2"/>
+                <circle cx="60" cy="45" r="3" fill="${ink}"/>`;
+      case 'wink':
+        return `<path d="M34 46 q6 -7 12 0" stroke="${ink}" stroke-width="3.6" fill="none" stroke-linecap="round"/>
+                <circle cx="60" cy="45" r="4.2" fill="${ink}"/>`;
+      default: // smile
+        return `<circle cx="40" cy="45" r="4.3" fill="${ink}"/><circle cx="60" cy="45" r="4.3" fill="${ink}"/>
+                <circle cx="41.6" cy="43.4" r="1.3" fill="#fff"/><circle cx="61.6" cy="43.4" r="1.3" fill="#fff"/>`;
+    }
+  }
+  function mouthFor(exp) {
+    const ink = '#3a3226';
+    switch (exp) {
+      case 'happy':
+        return `<path d="M42 55 q8 10 16 0 q-8 4 -16 0" fill="${ink}"/>`;
+      case 'focus':
+        return `<line x1="46" y1="57" x2="54" y2="57" stroke="${ink}" stroke-width="3.2" stroke-linecap="round"/>`;
+      case 'sleep':
+        return `<ellipse cx="50" cy="57" rx="3" ry="2.6" fill="${ink}"/>
+                <text x="72" y="34" font-size="15" fill="${shade('#9a8f7c', 10)}" font-family="Galmuri11, sans-serif">z</text>`;
+      case 'surprise':
+        return `<ellipse cx="50" cy="57" rx="3.6" ry="4.4" fill="${ink}"/>`;
+      default:
+        return `<path d="M44 55 q6 6 12 0" stroke="${ink}" stroke-width="3.4" fill="none" stroke-linecap="round"/>`;
+    }
+  }
+  function avatarSVG(c, size) {
+    const color = c.color || '#7C5CFF';
+    const dark = shade(color, -22);
+    const letter = esc(c.consonant || 'ㅅ');
+    const exp = c.exp || 'smile';
+    return `<svg viewBox="0 0 100 100" width="${size || 44}" height="${size || 44}" aria-hidden="true">
+      <ellipse cx="50" cy="89" rx="26" ry="5.5" fill="#000" opacity="0.10"/>
+      <text x="50" y="52" text-anchor="middle" dominant-baseline="central" font-size="78" font-weight="700"
+        fill="${color}" stroke="${dark}" stroke-width="4.5" paint-order="stroke" stroke-linejoin="round"
+        font-family="Galmuri11, 'Apple SD Gothic Neo', sans-serif">${letter}</text>
+      <ellipse cx="50" cy="49" rx="25.5" ry="20" fill="#ffffff" opacity="0.94"/>
+      ${eyesFor(exp)}${mouthFor(exp)}
+    </svg>`;
+  }
+
+  /* ───────────── 상태 ───────────── */
+  const params = new URLSearchParams(location.search);
+  let roomParam = params.get('room') || params.get('r') || (location.hash.match(/room=([^&]+)/) || [])[1];
+  roomParam = (roomParam || store('pjo_room') || '').trim().toLowerCase().replace(/[^a-z0-9-_]/g, '');
+  if (!roomParam) roomParam = 'office-' + Math.random().toString(36).slice(2, 6);
+  const ROOM = roomParam;
+  store('pjo_room', ROOM);
+  (function putRoomInUrl() {
+    try {
+      const u = new URL(location.href);
+      if (u.searchParams.get('room') !== ROOM) { u.searchParams.set('room', ROOM); history.replaceState(null, '', u.toString()); }
+    } catch (e) { /* */ }
+  })();
+
+  const clientId = (function () {
+    let id = store('pjo_cid');
+    if (!id) { id = 'c' + Math.random().toString(36).slice(2, 10); store('pjo_cid', id); }
+    return id;
+  })();
+
+  let me = (function () {
+    try {
+      const raw = store('pjo_me');
+      if (raw) { const p = JSON.parse(raw); if (p && p.name) return Object.assign({ status: '', x: 22, y: 22, area: 'meeting' }, p); }
+    } catch (e) { /* */ }
+    return null;
+  })();
+
+  let doc = { v: 1, chat: [], pins: [], tasks: [], del: { pins: [], tasks: [] }, ts: 0 };
+  const roster = new Map();          // id → presence
+  const topicBase = 'pickle-office/v1/' + ROOM;
+  const T_STATE = topicBase + '/state';
+  const T_USERS = topicBase + '/u';
+  const T_MY = T_USERS + '/' + clientId;
+  const LS_STATE = 'pjo_state_' + ROOM;
+
+  /* localStorage 백업 복원 */
+  (function restoreLocal() {
+    try {
+      const raw = store(LS_STATE);
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      if (d && typeof d === 'object') doc = normalise(d);
+    } catch (e) { /* */ }
+  })();
+
+  /* ───────────── 문서 병합 ───────────── */
+  function normalise(d) {
+    const arr = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+    const del = d.del && typeof d.del === 'object' ? d.del : {};
+    return {
+      v: 1,
+      chat: arr(d.chat).sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-CHAT_MAX),
+      pins: arr(d.pins).sort((a, b) => (a.at || 0) - (b.at || 0)),
+      tasks: arr(d.tasks),
+      del: { pins: arr(del.pins).slice(-200), tasks: arr(del.tasks).slice(-200) },
+      ts: d.ts || 0
+    };
+  }
+  function unionBy(a, b, verKey) {
+    const m = new Map();
+    a.forEach((x) => m.set(x.id, x));
+    b.forEach((x) => {
+      const prev = m.get(x.id);
+      if (!prev || (x[verKey] || 0) > (prev[verKey] || 0)) m.set(x.id, x);
+    });
+    return Array.from(m.values());
+  }
+  function mergeDoc(local, incoming) {
+    const i = normalise(incoming);
+    const l = normalise(local);
+    const del = {
+      pins: unionBy(l.del.pins, i.del.pins, 'at').slice(-200),
+      tasks: unionBy(l.del.tasks, i.del.tasks, 'at').slice(-200)
+    };
+    const pinDel = new Map(del.pins.map((x) => [x.id, x.at || 0]));
+    const taskDel = new Map(del.tasks.map((x) => [x.id, x.at || 0]));
+    const pins = unionBy(l.pins, i.pins, 'at')
+      .filter((p) => !(pinDel.has(p.id) && pinDel.get(p.id) >= (p.at || 0)))
+      .sort((a, b) => (a.at || 0) - (b.at || 0));
+    const tasks = unionBy(l.tasks, i.tasks, 'updatedAt')
+      .filter((t) => !(taskDel.has(t.id) && taskDel.get(t.id) >= (t.updatedAt || 0)));
+    return {
+      v: 1,
+      chat: unionBy(l.chat, i.chat, 'at').sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-CHAT_MAX),
+      pins: pins,
+      tasks: tasks,
+      del: del,
+      ts: Math.max(l.ts || 0, i.ts || 0)
+    };
+  }
+  function saveLocal() { store(LS_STATE, JSON.stringify(doc)); }
+
+  /* ───────────── 실시간 계층: MQTT ───────────── */
+  const net = {
+    mode: 'mqtt',
+    status: 'connecting',
+    broker: '',
+    mqtt: null,
+    mqttTimer: null,
+    fails: 0,
+    brokerPos: 0,
+    everOnline: false,
+    lastStateFromNet: 0
+  };
+  let statePublishTimer = null;
+  let lastStateJSON = '';
+
+  function setStatus(state, text) {
+    net.status = state;
+    const b = $('#connBadge');
+    if (b) b.dataset.state = state;
+    const t = $('#connText');
+    if (t) t.textContent = text;
+  }
+
+  function connectMqtt() {
+    clearTimeout(net.mqttTimer);
+    if (typeof mqtt === 'undefined') { setStatus('offline', '오프라인 (로컬 저장)'); return; }
+    if (net.mqtt) { try { net.mqtt.end(true); } catch (e) { /* */ } net.mqtt = null; }
+    const b = BROKERS[net.brokerPos % BROKERS.length];
+    setStatus(net.everOnline ? 'connecting' : 'connecting', '연결 중… (' + b.label + ')');
+    let c;
+    try {
+      c = mqtt.connect(b.url, {
+        clientId: 'pjo_' + clientId + '_' + Math.random().toString(36).slice(2, 6),
+        clean: true, keepalive: 25, connectTimeout: 8000, reconnectPeriod: 0, protocolVersion: 4
+      });
+    } catch (e) { scheduleMqtt(1800); return; }
+    net.mqtt = c;
+
+    const guard = setTimeout(function () {
+      if (net.mqtt !== c) return;
+      net.fails++;
+      if (net.fails >= 2) { net.fails = 0; net.brokerPos++; }
+      try { c.end(true); } catch (e) { /* */ }
+      net.mqtt = null;
+      scheduleMqtt(1200);
+    }, 9500);
+
+    c.on('connect', function () {
+      if (net.mqtt !== c) return;
+      clearTimeout(guard);
+      net.fails = 0; net.everOnline = true; net.broker = b.label;
+      setStatus('online', '실시간 연결됨 · ' + b.label);
+      c.subscribe(T_STATE, { qos: 0 });
+      c.subscribe(T_USERS + '/+', { qos: 0 });
+      publishPresence(true);
+      scheduleInitialSync();
+      renderPeople(); renderStatusLine();
+    });
+    c.on('message', onMqttMessage);
+    c.on('error', function () { /* close가 이어서 처리 */ });
+    c.on('close', function () {
+      if (net.mqtt !== c) return;
+      net.mqtt = null;
+      net.fails++;
+      if (net.fails >= 2) { net.fails = 0; net.brokerPos++; }
+      setStatus(net.everOnline ? 'offline' : 'connecting', net.everOnline ? '재연결 중…' : '연결 중…');
+      scheduleMqtt(1500);
+    });
+  }
+  function scheduleInitialSync() {
+    gotInitialState = false;
+    clearTimeout(net.syncTimer);
+    net.syncTimer = setTimeout(function () {
+      if (gotInitialState) return;
+      if (doc.chat.length || doc.pins.length || doc.tasks.length) publishState(0);
+    }, 1600);
+  }
+  let gotInitialState = false;
+  function scheduleMqtt(delay) {
+    clearTimeout(net.mqttTimer);
+    net.mqttTimer = setTimeout(connectMqtt, delay);
+  }
+  function mqttPublish(topic, payload, retain) {
+    if (net.mode !== 'mqtt' || !net.mqtt || !net.mqtt.connected) return false;
+    try { net.mqtt.publish(topic, JSON.stringify(payload), { qos: 0, retain: !!retain }); return true; } catch (e) { return false; }
+  }
+
+  function onMqttMessage(topic, payload) {
+    let data;
+    try { data = JSON.parse(payload.toString()); } catch (e) { return; }
+    if (!data || typeof data !== 'object') return;
+    if (topic === T_STATE) {
+      gotInitialState = true;
+      net.lastStateFromNet = Date.now();
+      applyIncomingState(data);
+    } else if (topic.indexOf(T_USERS + '/') === 0) {
+      const id = topic.slice((T_USERS + '/').length);
+      if (!id || id === clientId) return;
+      if (payload.length === 0) { roster.delete(id); renderChars(); renderPeople(); }
+      else {
+        const prev = roster.get(id);
+        if (!prev || (data.at || 0) >= (prev.at || 0)) { roster.set(id, data); renderChars(); renderPeople(); renderStatusLine(); }
+      }
+    }
+  }
+
+  /* ───────────── 실시간 계층: Firebase (선택) ───────────── */
+  const fb = { url: (store('pjo_fb') || '').trim(), esState: null, esUsers: null, pushTimer: null, online: false };
+
+  function fbBase() { return fb.url.replace(/\/+$/, '') + '/pickleOffice/' + ROOM; }
+  function startFirebase() {
+    net.mode = 'firebase';
+    setStatus('connecting', 'Firebase 연결 중…');
+    subscribeFbState();
+    subscribeFbUsers();
+    publishPresence(true);
+    scheduleInitialSync();
+    setInterval(function () { if (net.mode === 'firebase') publishPresence(false); }, 5000);
+  }
+  function fbListen(path, onPut, onPatch) {
+    try {
+      const es = new EventSource(path);
+      es.addEventListener('put', function (ev) {
+        fb.online = true; setStatus('online', '실시간 연결됨 · Firebase');
+        try { const d = JSON.parse(ev.data); onPut(d.path || '/', d.data); } catch (e) { /* */ }
+      });
+      if (onPatch) es.addEventListener('patch', function (ev) {
+        try { const d = JSON.parse(ev.data); onPatch(d.path || '/', d.data); } catch (e) { /* */ }
+      });
+      es.addEventListener('keep-alive', function () { /* */ });
+      es.onopen = function () { fb.online = true; setStatus('online', '실시간 연결됨 · Firebase'); };
+      es.onerror = function () { fb.online = false; setStatus('offline', 'Firebase 재연결 중…'); };
+      return es;
+    } catch (e) { setStatus('offline', 'Firebase 연결 실패'); return null; }
+  }
+  function subscribeFbState() {
+    if (fb.esState) fb.esState.close();
+    fb.esState = fbListen(fbBase() + '/state.json', function (path, data) {
+      if (path === '/' || path === '') { if (data) { gotInitialState = true; applyIncomingState(data); } }
+      else { mergePatch(path, data); renderAll(); }
+    }, function (path, patch) {
+      if (path === '/' || path === '') { applyIncomingState(Object.assign({}, doc, patch)); }
+      else { mergePatch(path, patch); renderAll(); }
+    });
+  }
+  function mergePatch(path, patch) {
+    // path 예: "/chat/-Nabc" 또는 "/pins"
+    const seg = path.split('/').filter(Boolean);
+    const coll = seg[0];
+    if (coll === 'chat' || coll === 'pins' || coll === 'tasks') {
+      if (seg.length === 2) {
+        const id = seg[1];
+        if (patch === null) doc[coll] = doc[coll].filter((x) => x.id !== id);
+        else {
+          const cur = doc[coll].find((x) => x.id === id);
+          const merged = Object.assign({}, cur || {}, patch);
+          if (!merged.id) merged.id = id;
+          const rest = doc[coll].filter((x) => x.id !== id);
+          rest.push(merged);
+          doc[coll] = coll === 'chat' ? rest.sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-CHAT_MAX)
+            : coll === 'pins' ? rest.sort((a, b) => (a.at || 0) - (b.at || 0)) : rest;
+        }
+      }
+    }
+    saveLocal();
+  }
+  function subscribeFbUsers() {
+    if (fb.esUsers) fb.esUsers.close();
+    fb.esUsers = fbListen(fbBase() + '/users.json', function (path, data) {
+      const next = new Map();
+      if (data && typeof data === 'object') {
+        Object.keys(data).forEach(function (id) {
+          if (id === clientId) return;
+          const p = data[id];
+          if (p && p.at) next.set(id, p);
+        });
+      }
+      roster.clear();
+      next.forEach(function (v, k) { roster.set(k, v); });
+      renderChars(); renderPeople(); renderStatusLine();
+    });
+  }
+  function fbPut(path, val) {
+    if (net.mode !== 'firebase' || !fb.url) return;
+    try {
+      fetch(fb.url.replace(/\/+$/, '') + path, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(val)
+      }).catch(function () { /* */ });
+    } catch (e) { /* */ }
+  }
+
+  /* ───────────── 상태 발행 ───────────── */
+  function applyIncomingState(incoming) {
+    const before = JSON.stringify(doc);
+    const merged = mergeDoc(doc, incoming);
+    doc = merged;
+    const ni = normalise(incoming);
+    const sig = (d) => JSON.stringify({
+      chat: d.chat.map((m) => [m.id, m.at]), pins: d.pins.map((m) => [m.id, m.at]),
+      tasks: d.tasks.map((m) => [m.id, m.updatedAt]),
+      dp: d.del.pins.map((m) => [m.id, m.at]), dt: d.del.tasks.map((m) => [m.id, m.at])
+    });
+    const mergedJSON = sig(merged);
+    const incomingJSON = sig(ni);
+    if (before !== JSON.stringify(merged)) { saveLocal(); renderAll(); }
+    if (mergedJSON !== incomingJSON) publishState(500);
+  }
+
+  function publishState(delay) {
+    clearTimeout(statePublishTimer);
+    const go = function () {
+      doc.ts = Date.now();
+      const payload = {
+        v: 1, chat: doc.chat.slice(-CHAT_MAX), pins: doc.pins, tasks: doc.tasks,
+        del: doc.del || { pins: [], tasks: [] }, ts: doc.ts, by: me ? me.name : ''
+      };
+      const j = JSON.stringify(payload);
+      if (j === lastStateJSON) return;
+      if (net.mode === 'mqtt') {
+        if (mqttPublish(T_STATE, payload, true)) lastStateJSON = j;
+      } else if (net.mode === 'firebase') {
+        lastStateJSON = j;
+        fbPut('/pickleOffice/' + ROOM + '/state.json', payload);
+      }
+    };
+    if (delay == null) delay = 120;
+    if (delay === 0) go(); else statePublishTimer = setTimeout(go, delay);
+  }
+
+  function myPresence() {
+    return {
+      id: clientId,
+      name: me.name,
+      consonant: me.consonant,
+      color: me.color,
+      exp: me.exp,
+      x: me.x, y: me.y, area: me.area || areaOf(me.x, me.y),
+      status: me.status || '',
+      at: Date.now()
+    };
+  }
+  function publishPresence(force) {
+    if (!me) return;
+    const p = myPresence();
+    if (net.mode === 'mqtt') mqttPublish(T_MY, p, true);
+    else if (net.mode === 'firebase') {
+      const last = publishPresence._last || 0;
+      if (force || Date.now() - last > 1200) {
+        publishPresence._last = Date.now();
+        fbPut('/pickleOffice/' + ROOM + '/users/' + clientId + '.json', p);
+      }
+    }
+    const mine = roster.get(clientId);
+    roster.set(clientId, p);
+    if (!mine || force) renderPeople();
+    renderChars();
+  }
+
+  /* ───────────── 오피스 맵 ───────────── */
+  function areaOf(x, y) {
+    if (y >= 50) return 'lounge';
+    return x < 42 ? 'meeting' : 'work';
+  }
+  const charEls = new Map();
+  function renderChars() {
+    const wrap = $('#chars');
+    if (!wrap) return;
+    const all = Array.from(roster.values());
+    const seen = new Set();
+    all.forEach(function (p) {
+      if (!p || !p.id) return;
+      seen.add(p.id);
+      let el = charEls.get(p.id);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'ch' + (p.id === clientId ? ' me' : '');
+        el.dataset.id = p.id;
+        el.innerHTML = '<div class="bubble"></div><div class="avatarbox"></div><div class="nametag"></div>';
+        wrap.appendChild(el);
+        charEls.set(p.id, el);
+      }
+      const expNow = p.exp || 'smile';
+      const colorNow = p.color || '#7C5CFF';
+      const consNow = p.consonant || 'ㅅ';
+      const sig = consNow + colorNow + expNow;
+      if (el.dataset.sig !== sig) {
+        el.dataset.sig = sig;
+        $('.avatarbox', el).innerHTML = avatarSVG({ consonant: consNow, color: colorNow, exp: expNow });
+      }
+      el.style.left = clamp(p.x == null ? 50 : p.x, 4, 96) + '%';
+      el.style.top = clamp(p.y == null ? 50 : p.y, 7, 94) + '%';
+      const label = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area || areaOf(p.x, p.y)] || '대기 중');
+      const bub = $('.bubble', el);
+      const bubTxt = (p.id === clientId ? '' : '') + label;
+      if (bub.textContent !== bubTxt) bub.textContent = bubTxt;
+      bub.title = label;
+      $('.nametag', el).textContent = p.name || '피클';
+      el.title = (p.name || '피클') + ' · ' + label;
+    });
+    charEls.forEach(function (el, id) {
+      if (!seen.has(id)) { el.remove(); charEls.delete(id); }
+    });
+    $('#onlineCount').textContent = String(all.filter((p) => p && p.id).length);
+  }
+
+  function moveMeTo(x, y) {
+    me.x = clamp(x, 5, 95);
+    me.y = clamp(y, 8, 92);
+    me.area = areaOf(me.x, me.y);
+    publishPresence(true);
+    const el = charEls.get(clientId);
+    if (el) { el.classList.add('is-moving'); clearTimeout(el._mt); el._mt = setTimeout(function () { el.classList.remove('is-moving'); }, 950); }
+  }
+
+  function initMapClicks() {
+    const wrap = $('#mapwrap');
+    wrap.addEventListener('click', function (ev) {
+      if (ev.target.closest('.ch')) return;
+      const r = wrap.getBoundingClientRect();
+      const x = ((ev.clientX - r.left) / r.width) * 100;
+      const y = ((ev.clientY - r.top) / r.height) * 100;
+      if (!me) return;
+      moveMeTo(x, y);
+    });
+  }
+
+  /* ───────────── 렌더: 접속자 ───────────── */
+  function liveMembers() {
+    const t = Date.now();
+    const out = Array.from(roster.values()).filter(function (p) { return p && p.id && p.id !== clientId && (t - (p.at || 0) < PRESENCE_TTL); });
+    if (me) out.unshift(Object.assign(myPresence(), { _me: true }));
+    return out;
+  }
+  function renderPeople() {
+    const ul = $('#peopleList');
+    if (!ul) return;
+    const list = liveMembers();
+    if (list.length <= 1) {
+      ul.innerHTML = '<li><span class="who"><b>아직 나 혼자예요</b><small>초대 링크를 보내면 다른 피클이 들어옵니다</small></span></li>';
+    } else {
+      ul.innerHTML = list.map(function (p) {
+        const mine = p.id === clientId;
+        const st = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area] || '대기 중');
+        return '<li class="' + (mine ? 'me' : '') + '">' +
+          '<span class="ava">' + avatarSVG(p, 30) + '</span>' +
+          '<span class="who"><b>' + esc(p.name || '피클') + (mine ? ' (나)' : '') + '</b><small>' + esc(st) + '</small></span>' +
+          '</li>';
+      }).join('');
+    }
+    $('#onlineCount').textContent = String(list.length);
+    renderStatusLine();
+    renderAssigneeOptions();
+  }
+  function renderStatusLine() {
+    const el = $('#presenceLine');
+    if (!el) return;
+    const n = liveMembers().length;
+    el.textContent = '지금 ' + n + '명 접속 · 메시지는 접속한 모든 피클 화면에 즉시 나타납니다';
+  }
+
+  /* ───────────── 렌더: 회의실 ───────────── */
+  let unread = 0;
+  let lastChatCount = doc.chat.length;
+  function renderChat() {
+    const log = $('#chatLog');
+    if (!log) return;
+    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+    if (!doc.chat.length) {
+      log.innerHTML = '<p class="chat-empty">아직 대화가 없습니다. 인사하고 안건을 올려 보세요 ☕</p>';
+    } else {
+      log.innerHTML = doc.chat.map(function (m) {
+        const mine = m.by === clientId || (me && m.nick === me.name && !m.by);
+        if (m.kind === 'sys') return '<div class="msg sys"><div class="text">' + esc(m.text) + '</div></div>';
+        return '<div class="msg ' + (mine ? 'mine' : '') + '">' +
+          '<span class="ava">' + avatarSVG({ consonant: m.consonant || 'ㅅ', color: m.color || '#7C5CFF', exp: 'smile' }, 34) + '</span>' +
+          '<div class="body"><div class="meta"><b style="color:' + (mine ? '#7C5CFF' : '#8a7a5f') + '">' + esc(m.nick || '피클') + '</b><span>' + nowStr(m.at) + '</span></div>' +
+          '<div class="text">' + esc(m.text) + '</div></div></div>';
+      }).join('');
+    }
+    if (nearBottom) log.scrollTop = log.scrollHeight;
+    const newly = doc.chat.length - lastChatCount;
+    lastChatCount = doc.chat.length;
+    if (newly > 0 && !$('#view-meeting').classList.contains('is-active')) {
+      unread += newly;
+      const b = $('#chatBadge'); b.hidden = false; b.textContent = String(unread);
+    }
+  }
+  function sendChat(text) {
+    if (!me) return;
+    doc.chat.push({ id: rid('m'), by: clientId, nick: me.name, consonant: me.consonant, color: me.color, text: text, at: Date.now() });
+    doc.chat = doc.chat.slice(-CHAT_MAX);
+    saveLocal(); renderChat(); publishState(60);
+  }
+
+  function renderPins() {
+    const ul = $('#pinList');
+    if (!ul) return;
+    if (!doc.pins.length) { ul.innerHTML = '<li style="background:#fbf8f1;border-style:dashed;color:#8a7a5f">고정된 안건이 없습니다.</li>'; return; }
+    ul.innerHTML = doc.pins.map(function (p) {
+      return '<li><span class="pin-txt">' + esc(p.text) + '<span class="by">' + esc(p.nick || '피클') + ' · ' + nowStr(p.at) + '</span></span>' +
+        '<button class="icon-btn" data-unpin="' + esc(p.id) + '" title="고정 해제">✕</button></li>';
+    }).join('');
+  }
+  function renderWork() {
+    const cols = { todo: [], doing: [], done: [] };
+    doc.tasks.forEach(function (t) { (cols[t.status] || cols.todo).push(t); });
+    Object.keys(cols).forEach(function (k) {
+      const ul = $('.task-list[data-list="' + k + '"]');
+      if (!ul) return;
+      $('.col-count[data-count="' + k + '"]').textContent = String(cols[k].length);
+      ul.innerHTML = cols[k].map(function (t) {
+        const who = t.assignee ? t.assignee : '담당 미정';
+        const av = t.assigneeColor ? avatarSVG({ consonant: t.assigneeConsonant || 'ㅅ', color: t.assigneeColor, exp: 'smile' }, 18) : '';
+        return '<li class="task ' + (k === 'done' ? 'done' : '') + '" draggable="true" data-task="' + esc(t.id) + '">' +
+          '<div class="t-title">' + esc(t.title) + '</div>' +
+          '<div class="t-meta">' + av + '<span>' + esc(who) + '</span>' +
+          '<span class="t-actions">' +
+          (k !== 'todo' ? '<button data-move="todo" data-id="' + esc(t.id) + '">◀ 대기</button>' : '') +
+          (k !== 'doing' ? '<button data-move="doing" data-id="' + esc(t.id) + '">' + (k === 'done' ? '↺ 진행' : '▶ 진행') + '</button>' : '') +
+          (k !== 'done' ? '<button data-move="done" data-id="' + esc(t.id) + '">✓ 완료</button>' : '') +
+          '<button data-del="' + esc(t.id) + '" title="삭제">✕</button>' +
+          '</span></div></li>';
+      }).join('');
+    });
+  }
+  function renderAll() { renderChat(); renderPins(); renderWork(); }
+
+  /* ───────────── 작업자 드롭다운 ───────────── */
+  function renderAssigneeOptions() {
+    const sel = $('#taskAssignee');
+    if (!sel) return;
+    const keep = sel.value;
+    const list = liveMembers();
+    sel.innerHTML = '<option value="">담당: 미정</option>' + list.map(function (p) {
+      return '<option value="' + esc(p.id) + '">' + esc(p.name || '피클') + (p.id === clientId ? ' (나)' : '') + '</option>';
+    }).join('');
+    if (keep) sel.value = keep;
+  }
+
+  /* ───────────── 프로필 / 온보딩 ───────────── */
+  let draft = null;
+  function openOnboard(isFirst) {
+    draft = Object.assign({}, DEFAULT_PROFILE, me || {}, { status: (me && me.status) || DEFAULT_PROFILE.status });
+    $('#onboardTitle').textContent = isFirst ? '피클 합동 비서실에 입장' : '내 캐릭터 바꾸기';
+    $('#btnCancelOnboard').hidden = !!isFirst;
+    $('#btnEnter').textContent = isFirst ? '입장하기' : '저장';
+    $('#nameInput').value = draft.name;
+    buildPickers();
+    renderDraftPreview();
+    $('#onboard').hidden = false;
+  }
+  function buildPickers() {
+    $('#consonantGrid').innerHTML = CONSONANTS.map(function (c) {
+      return '<button class="pick" data-cons="' + c + '" aria-pressed="' + (draft.consonant === c) + '">' + c + '</button>';
+    }).join('');
+    $('#colorGrid').innerHTML = COLORS.map(function (c) {
+      return '<button class="sw" data-color="' + c.v + '" title="' + c.n + '" style="background:' + c.v + '" aria-pressed="' + (draft.color.toLowerCase() === c.v.toLowerCase()) + '"></button>';
+    }).join('');
+    $('#expGrid').innerHTML = EXPS.map(function (e) {
+      return '<button class="pick" data-exp="' + e.id + '" aria-pressed="' + (draft.exp === e.id) + '">' + e.n + '</button>';
+    }).join('');
+  }
+  function renderDraftPreview() {
+    $('#previewBox').innerHTML = avatarSVG(draft, 74);
+    $$('#consonantGrid .pick').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.cons === draft.consonant)); });
+    $$('#colorGrid .sw').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.color.toLowerCase() === draft.color.toLowerCase())); });
+    $$('#expGrid .pick').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.exp === draft.exp)); });
+  }
+  function enterRoom() {
+    const name = ($('#nameInput').value || '').trim().slice(0, 12) || '피클';
+    draft.name = name;
+    const first = !me;
+    me = Object.assign({ x: 22, y: 24, area: 'meeting', status: '' }, me || {}, draft, { name: name });
+    if (!me.status) me.status = DEFAULT_PROFILE.status;
+    store('pjo_me', JSON.stringify(me));
+    $('#onboard').hidden = true;
+    publishPresence(true);
+    renderChars(); renderPeople();
+    $('#statusInput').value = me.status || '';
+    if (first) {
+      doc.chat.push({ id: rid('m'), kind: 'sys', text: (me.name + ' 님이 비서실에 들어왔습니다'), at: Date.now() });
+      publishState(80);
+    }
+    toast(me.name + ' 님 입장! 방 코드 #' + ROOM);
+  }
+
+  /* ───────────── 초대 링크 ───────────── */
+  function inviteUrl() {
+    try { const u = new URL(location.href); u.searchParams.set('room', ROOM); u.hash = ''; return u.toString(); }
+    catch (e) { return location.href + '?room=' + ROOM; }
+  }
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(function () { return true; }).catch(function () { return legacyCopy(text); });
+    }
+    return Promise.resolve(legacyCopy(text));
+  }
+  function legacyCopy(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove();
+      return ok;
+    } catch (e) { return false; }
+  }
+
+  /* ───────────── 탭 / 뷰 ───────────── */
+  function setView(v) {
+    $$('.tab').forEach(function (t) { t.classList.toggle('is-active', t.dataset.view === v); });
+    $$('.view').forEach(function (s) { s.classList.toggle('is-active', s.id === 'view-' + v); });
+    if (v === 'meeting') { unread = 0; const b = $('#chatBadge'); b.hidden = true; setTimeout(function () { const log = $('#chatLog'); log.scrollTop = log.scrollHeight; }, 30); }
+    if (me && v === 'meeting' && me.area !== 'meeting') walkInto('meeting');
+    if (me && v === 'work' && me.area !== 'work') walkInto('work');
+    if (v === 'office') renderChars();
+  }
+  function walkInto(area) {
+    const base = { meeting: { x: 22, y: 26 }, work: { x: 68, y: 26 }, lounge: { x: 50, y: 74 } }[area];
+    if (!base) return;
+    const jitter = (clientId.charCodeAt(1) % 7) - 3;
+    moveMeTo(base.x + jitter, base.y + (clientId.charCodeAt(2) % 5) - 2);
+  }
+
+  /* ───────────── 이벤트 연결 ───────────── */
+  function bind() {
+    $$('.tab').forEach(function (t) { t.addEventListener('click', function () { setView(t.dataset.view); }); });
+
+    $('#btnInvite').addEventListener('click', function () {
+      copyText(inviteUrl()).then(function (ok) {
+        toast(ok ? '초대 링크를 복사했습니다 · #' + ROOM : '복사 실패 — 주소창의 링크를 복사해 주세요');
+      });
+    });
+    $('#btnRoom').addEventListener('click', function () {
+      copyText(inviteUrl()).then(function (ok) { toast(ok ? '방 #' + ROOM + ' 링크 복사됨' : '#' + ROOM); });
+    });
+    $('#btnMe').addEventListener('click', function () { openOnboard(!me); });
+    $('#btnCancelOnboard').addEventListener('click', function () { $('#onboard').hidden = true; });
+    $('#btnRandom').addEventListener('click', function () {
+      draft.consonant = CONSONANTS[Math.floor(Math.random() * CONSONANTS.length)];
+      draft.color = COLORS[Math.floor(Math.random() * COLORS.length)].v;
+      draft.exp = EXPS[Math.floor(Math.random() * EXPS.length)].id;
+      if (!me) draft.name = ['피클', '포도', '오이', '단무지', '당근'][Math.floor(Math.random() * 5)] + Math.floor(Math.random() * 90 + 10);
+      $('#nameInput').value = draft.name;
+      renderDraftPreview();
+    });
+    $('#consonantGrid').addEventListener('click', function (e) {
+      const b = e.target.closest('[data-cons]'); if (!b) return;
+      draft.consonant = b.dataset.cons; renderDraftPreview();
+    });
+    $('#colorGrid').addEventListener('click', function (e) {
+      const b = e.target.closest('[data-color]'); if (!b) return;
+      draft.color = b.dataset.color; renderDraftPreview();
+    });
+    $('#expGrid').addEventListener('click', function (e) {
+      const b = e.target.closest('[data-exp]'); if (!b) return;
+      draft.exp = b.dataset.exp; renderDraftPreview();
+    });
+    $('#nameInput').addEventListener('input', function () { draft.name = this.value; });
+    $('#btnEnter').addEventListener('click', enterRoom);
+
+    $('#statusChips').addEventListener('click', function (e) {
+      const b = e.target.closest('[data-status]'); if (!b) return;
+      $('#statusInput').value = b.dataset.status;
+      applyStatus(b.dataset.status);
+    });
+    $('#btnStatus').addEventListener('click', function () { applyStatus($('#statusInput').value); });
+    $('#statusInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); applyStatus(this.value); } });
+
+    $('#chatForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      const v = $('#chatInput').value.trim();
+      if (!v) return;
+      if (!me) { openOnboard(true); return; }
+      $('#chatInput').value = '';
+      sendChat(v);
+    });
+
+    $('#pinForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      const v = $('#pinInput').value.trim();
+      if (!v || !me) return;
+      doc.pins.push({ id: rid('p'), text: v, nick: me.name, by: clientId, at: Date.now() });
+      $('#pinInput').value = '';
+      saveLocal(); renderPins(); publishState(60);
+    });
+    $('#pinList').addEventListener('click', function (e) {
+      const b = e.target.closest('[data-unpin]'); if (!b) return;
+      const pid = b.dataset.unpin;
+      doc.pins = doc.pins.filter(function (p) { return p.id !== pid; });
+      doc.del = doc.del || { pins: [], tasks: [] };
+      doc.del.pins = (doc.del.pins || []).concat([{ id: pid, at: Date.now() }]).slice(-200);
+      saveLocal(); renderPins(); publishState(60);
+    });
+
+    $('#taskForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      const v = $('#taskInput').value.trim();
+      if (!v || !me) return;
+      const assId = $('#taskAssignee').value;
+      const ass = assId ? liveMembers().find(function (p) { return p.id === assId; }) : null;
+      doc.tasks.push({
+        id: rid('t'), title: v, status: 'todo', by: clientId, nick: me.name,
+        assignee: ass ? ass.name : '', assigneeId: ass ? ass.id : '',
+        assigneeColor: ass ? ass.color : '', assigneeConsonant: ass ? ass.consonant : '',
+        at: Date.now(), updatedAt: Date.now()
+      });
+      $('#taskInput').value = '';
+      saveLocal(); renderWork(); publishState(60);
+    });
+    $('#board').addEventListener('click', function (e) {
+      const mv = e.target.closest('[data-move]');
+      const dl = e.target.closest('[data-del]');
+      if (dl) {
+        const tid = dl.dataset.del;
+        doc.tasks = doc.tasks.filter(function (t) { return t.id !== tid; });
+        doc.del = doc.del || { pins: [], tasks: [] };
+        doc.del.tasks = (doc.del.tasks || []).concat([{ id: tid, at: Date.now() }]).slice(-200);
+        saveLocal(); renderWork(); publishState(60);
+        return;
+      }
+      if (mv) {
+        const card = mv.closest('[data-task]');
+        const task = doc.tasks.find(function (x) { return x.id === card.dataset.task; });
+        if (!task) return;
+        task.status = mv.dataset.move; task.updatedAt = Date.now();
+        saveLocal(); renderWork(); publishState(60);
+      }
+    });
+    /* 드래그 앤 드롭 */
+    let dragId = null;
+    $('#board').addEventListener('dragstart', function (e) {
+      const card = e.target.closest('[data-task]'); if (!card) return;
+      dragId = card.dataset.task;
+      try { e.dataTransfer.setData('text/plain', dragId); e.dataTransfer.effectAllowed = 'move'; } catch (err) { /* */ }
+    });
+    $$('.column').forEach(function (col) {
+      col.addEventListener('dragover', function (e) { e.preventDefault(); col.setAttribute('dragover', ''); });
+      col.addEventListener('dragleave', function () { col.removeAttribute('dragover'); });
+      col.addEventListener('drop', function (e) {
+        e.preventDefault(); col.removeAttribute('dragover');
+        const id = dragId || (e.dataTransfer && e.dataTransfer.getData('text/plain'));
+        const task = doc.tasks.find(function (x) { return x.id === id; });
+        if (!task) return;
+        task.status = col.dataset.status; task.updatedAt = Date.now();
+        dragId = null;
+        saveLocal(); renderWork(); publishState(60);
+      });
+    });
+
+    /* DB 설정 */
+    $('#btnDb').addEventListener('click', function () {
+      $('#dbCurrent').textContent = net.mode === 'firebase' ? 'Firebase Realtime Database' : 'MQTT 공용 브로커 (' + (net.broker || 'EMQX') + ')';
+      $('#fbInput').value = fb.url || '';
+      $('#dbDetail').textContent = net.mode === 'firebase'
+        ? '지금은 붙여넣은 Firebase DB로 동기화 중입니다. 아래에서 URL을 바꾸거나 MQTT로 되돌릴 수 있습니다.'
+        : '별도 가입 없이 즉시 동기화되는 공용 WebSocket 브로커(EMQX → HiveMQ 폴백, retain 유지)를 씁니다. 상태는 각자 브라우저(localStorage)에도 백업됩니다.';
+      $('#dbModal').hidden = false;
+    });
+    $('#btnDbClose').addEventListener('click', function () { $('#dbModal').hidden = true; });
+    $('#btnFbSave').addEventListener('click', function () {
+      const v = ($('#fbInput').value || '').trim().replace(/\/+$/, '');
+      if (!/^https:\/\/[^\s]+\.firebaseio\.com$/i.test(v) && !/^https:\/\/[^\s]+\.firebasedatabase\.app$/i.test(v)) {
+        toast('Firebase Realtime Database URL 형식을 확인해 주세요');
+        return;
+      }
+      store('pjo_fb', v); toast('Firebase로 전환합니다…'); setTimeout(function () { location.reload(); }, 500);
+    });
+    $('#btnFbOff').addEventListener('click', function () {
+      unstore('pjo_fb'); toast('MQTT 공용 브로커로 되돌립니다…'); setTimeout(function () { location.reload(); }, 500);
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { $('#dbModal').hidden = true; if (me) $('#onboard').hidden = true; }
+    });
+
+    window.addEventListener('pagehide', function () {
+      if (net.mode === 'mqtt' && net.mqtt && net.mqtt.connected) {
+        try { net.mqtt.publish(T_MY, '', { qos: 0, retain: true }); } catch (err) { /* */ }
+      }
+    });
+  }
+
+  function applyStatus(v) {
+    if (!me) { openOnboard(true); return; }
+    me.status = String(v || '').trim().slice(0, 24);
+    store('pjo_me', JSON.stringify(me));
+    publishPresence(true);
+    toast(me.status ? '상태: ' + me.status : '상태 말풍선을 기본값으로');
+  }
+
+  /* ───────────── 주기 작업 ───────────── */
+  function tick() {
+    if (me) publishPresence(false);
+  }
+  function prune() {
+    const t = Date.now();
+    let changed = false;
+    roster.forEach(function (p, id) {
+      if (id === clientId) return;
+      if (t - (p.at || 0) > PRESENCE_TTL) { roster.delete(id); changed = true; }
+    });
+    if (changed) { renderChars(); renderPeople(); }
+  }
+
+  /* ───────────── 시작 ───────────── */
+  function boot() {
+    $('#roomCode').textContent = ROOM;
+    $('#statusInput').value = me ? (me.status || '') : '';
+    bind();
+    initMapClicks();
+    renderAll();
+    renderChars();
+    renderPeople();
+    if (!me) openOnboard(true);
+    else { publishPresence(true); }
+
+    if (fb.url) startFirebase();
+    else connectMqtt();
+
+    setInterval(tick, 5000);
+    setInterval(prune, 4000);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
