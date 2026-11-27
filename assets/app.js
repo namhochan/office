@@ -720,6 +720,8 @@
     const ul = $('#peopleList');
     if (!ul) return;
     const list = liveMembers();
+    const rl = $('#recentList');
+    const rec = recentMembers();
     ul.innerHTML = list.map(function (p) {
       const mine = p.id === clientId;
       const st = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area] || '대기 중');
@@ -729,10 +731,10 @@
         '</li>';
     }).join('') +
       (list.length <= 1
-        ? '<li class="only-me"><span class="who"><b>아직 나 혼자예요</b><small>🔗 초대 링크를 보내면 다른 피클이 들어옵니다</small></span></li>'
+        ? '<li class="only-me"><span class="who"><b>지금은 나 혼자 접속 중이에요</b><small>' +
+          (rec.length ? '최근 다녀간 피클에게 초대 링크를 보내면 다시 함께 일할 수 있습니다'
+                      : '🔗 초대 링크를 보내면 다른 피클이 들어옵니다') + '</small></span></li>'
         : '');
-    const rl = $('#recentList');
-    const rec = recentMembers();
     if ($('#recentCount')) $('#recentCount').textContent = String(rec.length);
     if (rl) {
       rl.innerHTML = rec.length ? rec.map(function (r) {
