@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261128d">
+<link rel="stylesheet" href="assets/style.css?v=20261128e">
 </head>
 <body>
 
@@ -239,7 +239,7 @@
 <div class="modal" id="onboard" hidden>
   <div class="sheet">
     <h2 id="onboardTitle">피클 합동 비서실에 입장</h2>
-    <p class="sub">자음이 몸이 되는 피클 캐릭터를 만들고 들어오세요. 기본값은 세라(<b>ㅅ</b>·보라)입니다.</p>
+    <p class="sub">헤어 스타일·옷 색·표정을 고르면 나만의 피클 캐릭터가 됩니다. 기본값은 세라(<b>단발</b>·보라)입니다.</p>
 
     <div class="preview-row">
       <div class="preview" id="previewBox"></div>
@@ -250,12 +250,12 @@
     </div>
 
     <div class="field">
-      <label>몸이 될 자음</label>
-      <div class="grid-btns" id="consonantGrid"></div>
+      <label>스타일 (헤어)</label>
+      <div class="grid-btns style-grid" id="styleGrid"></div>
     </div>
 
     <div class="field">
-      <label>색상</label>
+      <label>옷 색상</label>
       <div class="swatches" id="colorGrid"></div>
     </div>
 
@@ -317,6 +317,7 @@ GET  같은 경로에 EventSource(text/event-stream)로 구독</pre>
 <div class="toast" id="toast" hidden></div>
 
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/app.js?v=20261128d"></script>
+<script src="assets/avatar.js?v=20261128e"></script>
+<script src="assets/app.js?v=20261128e"></script>
 </body>
 </html>

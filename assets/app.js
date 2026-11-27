@@ -8,7 +8,8 @@
   'use strict';
 
   /* ───────────── 기본 상수 ───────────── */
-  const CONSONANTS = ['ㅅ', 'ㄱ', 'ㄴ', 'ㄷ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
+  const PA = window.PickleAvatar;
+  const STYLES = PA.STYLES;
   const COLORS = [
     { v: '#7C5CFF', n: '보라' }, { v: '#FF7A9C', n: '분홍' }, { v: '#FFB020', n: '노랑' },
     { v: '#2ECC71', n: '초록' }, { v: '#31B0E8', n: '하늘' }, { v: '#F2604F', n: '빨강' },
@@ -19,7 +20,7 @@
     { id: 'smile', n: '미소' }, { id: 'happy', n: '활짝' }, { id: 'focus', n: '집중' },
     { id: 'sleep', n: '졸림' }, { id: 'surprise', n: '놀람' }, { id: 'wink', n: '윙크' }
   ];
-  const DEFAULT_PROFILE = { name: '세라', consonant: 'ㅅ', color: '#7C5CFF', exp: 'smile', status: '자동 발행 중' };
+  const DEFAULT_PROFILE = { name: '세라', style: PA.DEFAULT_STYLE, color: '#7C5CFF', exp: 'smile', status: '자동 발행 중' };
   const AREA_LABEL = {
     meeting: '회의실 · 회의 중',
     work: '작업실 · 작업 중',
@@ -63,61 +64,21 @@
     toast._t = setTimeout(() => { t.hidden = true; }, ms || 2200);
   }
 
-  /* ───────────── 캐릭터 아바타 (SVG) ───────────── */
-  function eyesFor(exp) {
-    const ink = '#3a3226';
-    switch (exp) {
-      case 'happy':
-        return `<path d="M37 51 q5 -7 10 0" stroke="${ink}" stroke-width="3.2" fill="none" stroke-linecap="round"/>
-                <path d="M53 51 q5 -7 10 0" stroke="${ink}" stroke-width="3.2" fill="none" stroke-linecap="round"/>`;
-      case 'focus':
-        return `<line x1="37" y1="50" x2="46" y2="50" stroke="${ink}" stroke-width="3.4" stroke-linecap="round"/>
-                <line x1="54" y1="50" x2="63" y2="50" stroke="${ink}" stroke-width="3.4" stroke-linecap="round"/>`;
-      case 'sleep':
-        return `<path d="M37 50 q5 5 10 0" stroke="${ink}" stroke-width="3" fill="none" stroke-linecap="round"/>
-                <path d="M53 50 q5 5 10 0" stroke="${ink}" stroke-width="3" fill="none" stroke-linecap="round"/>`;
-      case 'surprise':
-        return `<circle cx="42.5" cy="49" r="5" fill="#fff" stroke="${ink}" stroke-width="1.8"/>
-                <circle cx="42.5" cy="49" r="2.4" fill="${ink}"/>
-                <circle cx="57.5" cy="49" r="5" fill="#fff" stroke="${ink}" stroke-width="1.8"/>
-                <circle cx="57.5" cy="49" r="2.4" fill="${ink}"/>`;
-      case 'wink':
-        return `<path d="M37 50 q5 -6 10 0" stroke="${ink}" stroke-width="3.2" fill="none" stroke-linecap="round"/>
-                <circle cx="57.5" cy="49" r="3.4" fill="${ink}"/>`;
-      default: // smile
-        return `<circle cx="42.5" cy="49" r="3.4" fill="${ink}"/><circle cx="57.5" cy="49" r="3.4" fill="${ink}"/>
-                <circle cx="43.6" cy="47.8" r="1.1" fill="#fff"/><circle cx="58.6" cy="47.8" r="1.1" fill="#fff"/>`;
-    }
+  /* ───────────── 캐릭터 아바타 (사람 모양 SVG · assets/avatar.js) ───────────── */
+  const avatarSVG = function (p, size, headOnly) { return PA.avatarSVG(p, size, headOnly); };
+  const styleOf = function (p) { return PA.styleOf(p); };
+  function charParts(p) {
+    // 그리기·전송에 쓰는 캐릭터 값 (구버전 consonant 데이터도 style 로 승격)
+    const src = p || {};
+    return {
+      style: styleOf(src),
+      color: validColor(src.color),
+      exp: src.exp || 'smile'
+    };
   }
-  function mouthFor(exp) {
-    const ink = '#3a3226';
-    switch (exp) {
-      case 'happy':
-        return `<path d="M44 56 q6 7 12 0 q-6 3 -12 0" fill="${ink}"/>`;
-      case 'focus':
-        return `<line x1="47" y1="57" x2="53" y2="57" stroke="${ink}" stroke-width="2.8" stroke-linecap="round"/>`;
-      case 'sleep':
-        return `<ellipse cx="50" cy="57" rx="2.6" ry="2.2" fill="${ink}"/>
-                <text x="69" y="30" font-size="14" fill="${shade('#9a8f7c', 10)}" font-family="Galmuri11, sans-serif">z</text>`;
-      case 'surprise':
-        return `<ellipse cx="50" cy="57" rx="3" ry="3.6" fill="${ink}"/>`;
-      default:
-        return `<path d="M45 56 q5 5 10 0" stroke="${ink}" stroke-width="3" fill="none" stroke-linecap="round"/>`;
-    }
-  }
-  function avatarSVG(c, size) {
-    const color = c.color || '#7C5CFF';
-    const dark = shade(color, -22);
-    const letter = esc(c.consonant || 'ㅅ');
-    const exp = c.exp || 'smile';
-    return `<svg viewBox="0 0 100 100" width="${size || 44}" height="${size || 44}" aria-hidden="true">
-      <ellipse cx="50" cy="89" rx="26" ry="5.5" fill="#000" opacity="0.10"/>
-      <text x="50" y="52" text-anchor="middle" dominant-baseline="central" font-size="84" font-weight="700"
-        fill="${color}" stroke="${dark}" stroke-width="6" paint-order="stroke" stroke-linejoin="round"
-        font-family="Galmuri11, 'Apple SD Gothic Neo', sans-serif">${letter}</text>
-      <ellipse cx="50" cy="51" rx="18" ry="13.5" fill="#ffffff" opacity="0.34"/>
-      ${eyesFor(exp)}${mouthFor(exp)}
-    </svg>`;
+  function validColor(c) {
+    const v = String(c || '');
+    return /^#[0-9a-f]{3,8}$/i.test(v) ? v : '#7C5CFF';
   }
 
   /* ───────────── 상태 ───────────── */
@@ -178,7 +139,7 @@
       tasks: arr(d.tasks),
       roster: arr(d.roster).filter((r) => r && r.id).map(function (r) {
         return {
-          id: String(r.id), name: r.name || '피클', consonant: r.consonant || 'ㅅ',
+          id: String(r.id), name: r.name || '피클', style: styleOf(r), consonant: r.consonant || '',
           color: r.color || '#7C5CFF', exp: r.exp || 'smile',
           x: typeof r.x === 'number' ? r.x : null, y: typeof r.y === 'number' ? r.y : null,
           area: r.area || '', status: r.status || '', lastAt: r.lastAt || r.at || 0
@@ -476,7 +437,8 @@
     return {
       id: clientId,
       name: me.name,
-      consonant: me.consonant,
+      style: styleOf(me),
+      consonant: me.consonant || '',
       color: me.color,
       exp: me.exp,
       x: me.x, y: me.y, area: me.area || areaOf(me.x, me.y),
@@ -496,7 +458,7 @@
   function touchRoster(p) {
     if (!p || !p.id) return;
     const rec = {
-      id: String(p.id), name: p.name || '피클', consonant: p.consonant || 'ㅅ',
+      id: String(p.id), name: p.name || '피클', style: styleOf(p), consonant: p.consonant || '',
       color: p.color || '#7C5CFF', exp: p.exp || 'smile',
       x: typeof p.x === 'number' ? p.x : null, y: typeof p.y === 'number' ? p.y : null,
       area: p.area || (typeof p.x === 'number' ? areaOf(p.x, p.y) : ''),
@@ -607,7 +569,7 @@
       return r && r.id && !onlineIds.has(r.id);
     }).slice(0, 24).map(function (r) {
       return {
-        id: r.id, name: r.name, consonant: r.consonant, color: r.color, exp: r.exp,
+        id: r.id, name: r.name, style: styleOf(r), consonant: r.consonant, color: r.color, exp: r.exp,
         x: r.x, y: r.y, area: r.area, status: r.status, at: r.lastAt, off: true
       };
     });
@@ -634,13 +596,11 @@
       }
       el.classList.toggle('me', p.id === clientId);
       el.classList.toggle('off', !!p.off);
-      const consNow = p.consonant || 'ㅅ';
-      const colorNow = p.color || '#7C5CFF';
-      const expNow = p.exp || 'smile';
-      const sig = consNow + colorNow + expNow;
+      const parts = charParts(p);
+      const sig = parts.style + parts.color + parts.exp;
       if (el.dataset.sig !== sig) {
         el.dataset.sig = sig;
-        $('.avatarbox', el).innerHTML = avatarSVG({ consonant: consNow, color: colorNow, exp: expNow });
+        $('.avatarbox', el).innerHTML = avatarSVG(parts);
       }
       const xy = pos.get(p.id) || { x: p.x, y: p.y };
       el.style.left = clamp(xy.x, 3, 97) + '%';
@@ -739,7 +699,7 @@
     if (rl) {
       rl.innerHTML = rec.length ? rec.map(function (r) {
         return '<li>' +
-          '<span class="ava">' + avatarSVG({ consonant: r.consonant || 'ㅅ', color: r.color || '#7C5CFF', exp: r.exp || 'smile' }, 30) + '</span>' +
+          '<span class="ava">' + avatarSVG(charParts(r), 30) + '</span>' +
           '<span class="who"><b>' + esc(r.name || '피클') + '</b><small>자리비움 · ' + agoStr(r.lastAt) + '</small></span>' +
           '</li>';
       }).join('') : '<li class="empty-recent"><span class="who"><b>아직 없습니다</b><small>한 번 입장한 피클은 여기에 남습니다</small></span></li>';
@@ -858,7 +818,7 @@
       showSpeech(m.by, m.text);
       notify({
         kind: 'chat', mention: mention, view: 'meeting',
-        avatarHtml: avatarSVG({ consonant: m.consonant || 'ㅅ', color: m.color || '#7C5CFF', exp: 'smile' }, 30),
+        avatarHtml: avatarSVG(charParts(m), 30),
         title: mention ? ((m.nick || '피클') + ' 님이 나를 불렀어요') : ('💬 ' + (m.nick || '피클')),
         text: m.text
       });
@@ -889,7 +849,7 @@
         const mine = m.by === clientId || (me && m.nick === me.name && !m.by);
         if (m.kind === 'sys') return '<div class="msg sys"><div class="text">' + esc(m.text) + '</div></div>';
         return '<div class="msg ' + (mine ? 'mine' : '') + '">' +
-          '<span class="ava">' + avatarSVG({ consonant: m.consonant || 'ㅅ', color: m.color || '#7C5CFF', exp: 'smile' }, 34) + '</span>' +
+          '<span class="ava">' + avatarSVG(charParts(m), 34) + '</span>' +
           '<div class="body"><div class="meta"><b style="color:' + (mine ? '#7C5CFF' : '#8a7a5f') + '">' + esc(m.nick || '피클') + '</b><span>' + nowStr(m.at) + '</span></div>' +
           '<div class="text">' + esc(m.text) + '</div></div></div>';
       }).join('');
@@ -898,7 +858,7 @@
   }
   function sendChat(text) {
     if (!me) return;
-    doc.chat.push({ id: rid('m'), by: clientId, nick: me.name, consonant: me.consonant, color: me.color, text: text, at: Date.now() });
+    doc.chat.push({ id: rid('m'), by: clientId, nick: me.name, style: styleOf(me), consonant: me.consonant || '', color: me.color, exp: me.exp || 'smile', text: text, at: Date.now() });
     doc.chat = doc.chat.slice(-CHAT_MAX);
     seenChat.add(doc.chat[doc.chat.length - 1].id);
     saveLocal(); renderChat(); publishState(60);
@@ -934,7 +894,7 @@
       $('.col-count[data-count="' + k + '"]').textContent = String(cols[k].length);
       ul.innerHTML = cols[k].map(function (t) {
         const who = t.assignee ? t.assignee : '담당 미정';
-        const av = t.assigneeColor ? avatarSVG({ consonant: t.assigneeConsonant || 'ㅅ', color: t.assigneeColor, exp: 'smile' }, 18) : '';
+        const av = t.assigneeColor ? avatarSVG({ style: t.assigneeStyle, color: t.assigneeColor, exp: 'smile' }, 18) : '';
         const link = t.link
           ? '<a class="t-link" href="' + esc(t.link) + '" target="_blank" rel="noopener noreferrer" draggable="false" title="' + esc(t.link) + '">🔗 ' + esc(linkHost(t.link)) + '</a>'
           : '<span class="t-nolink">🔗 결과 링크 없음</span>';
@@ -970,6 +930,9 @@
   let draft = null;
   function openOnboard(isFirst) {
     draft = Object.assign({}, DEFAULT_PROFILE, me || {}, { status: (me && me.status) || DEFAULT_PROFILE.status });
+    draft.style = styleOf(me || DEFAULT_PROFILE);
+    draft.color = validColor(draft.color);
+    draft.exp = draft.exp || 'smile';
     $('#onboardTitle').textContent = isFirst ? '피클 합동 비서실에 입장' : '내 캐릭터 바꾸기';
     $('#btnCancelOnboard').hidden = !!isFirst;
     $('#btnEnter').textContent = isFirst ? '입장하기' : '저장';
@@ -979,8 +942,10 @@
     $('#onboard').hidden = false;
   }
   function buildPickers() {
-    $('#consonantGrid').innerHTML = CONSONANTS.map(function (c) {
-      return '<button class="pick" data-cons="' + c + '" aria-pressed="' + (draft.consonant === c) + '">' + c + '</button>';
+    $('#styleGrid').innerHTML = STYLES.map(function (s) {
+      return '<button class="pick style-pick" data-style="' + s.id + '" aria-pressed="' + (draft.style === s.id) + '" title="' + s.name + '">' +
+        '<span class="mini">' + avatarSVG({ style: s.id, color: draft.color, exp: draft.exp }, 34, true) + '</span>' +
+        '<span class="pn">' + s.name + '</span></button>';
     }).join('');
     $('#colorGrid').innerHTML = COLORS.map(function (c) {
       return '<button class="sw" data-color="' + c.v + '" title="' + c.n + '" style="background:' + c.v + '" aria-pressed="' + (draft.color.toLowerCase() === c.v.toLowerCase()) + '"></button>';
@@ -990,8 +955,8 @@
     }).join('');
   }
   function renderDraftPreview() {
-    $('#previewBox').innerHTML = avatarSVG(draft, 74);
-    $$('#consonantGrid .pick').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.cons === draft.consonant)); });
+    $('#previewBox').innerHTML = avatarSVG(draft, 88);
+    $$('#styleGrid .style-pick').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.style === draft.style)); });
     $$('#colorGrid .sw').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.color.toLowerCase() === draft.color.toLowerCase())); });
     $$('#expGrid .pick').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.exp === draft.exp)); });
   }
@@ -1000,6 +965,10 @@
     draft.name = name;
     const first = !me;
     me = Object.assign({ x: 22, y: 24, area: 'meeting', status: '' }, me || {}, draft, { name: name });
+    me.style = styleOf(draft);
+    me.color = validColor(draft.color);
+    me.exp = draft.exp || 'smile';
+    delete me.consonant;
     if (!me.status) me.status = DEFAULT_PROFILE.status;
     store('pjo_me', JSON.stringify(me));
     $('#onboard').hidden = true;
@@ -1064,20 +1033,21 @@
     $('#btnMe').addEventListener('click', function () { openOnboard(!me); });
     $('#btnCancelOnboard').addEventListener('click', function () { $('#onboard').hidden = true; });
     $('#btnRandom').addEventListener('click', function () {
-      draft.consonant = CONSONANTS[Math.floor(Math.random() * CONSONANTS.length)];
+      draft.style = STYLES[Math.floor(Math.random() * STYLES.length)].id;
       draft.color = COLORS[Math.floor(Math.random() * COLORS.length)].v;
       draft.exp = EXPS[Math.floor(Math.random() * EXPS.length)].id;
       if (!me) draft.name = ['피클', '포도', '오이', '단무지', '당근'][Math.floor(Math.random() * 5)] + Math.floor(Math.random() * 90 + 10);
       $('#nameInput').value = draft.name;
+      buildPickers();
       renderDraftPreview();
     });
-    $('#consonantGrid').addEventListener('click', function (e) {
-      const b = e.target.closest('[data-cons]'); if (!b) return;
-      draft.consonant = b.dataset.cons; renderDraftPreview();
+    $('#styleGrid').addEventListener('click', function (e) {
+      const b = e.target.closest('[data-style]'); if (!b) return;
+      draft.style = b.dataset.style; renderDraftPreview();
     });
     $('#colorGrid').addEventListener('click', function (e) {
       const b = e.target.closest('[data-color]'); if (!b) return;
-      draft.color = b.dataset.color; renderDraftPreview();
+      draft.color = b.dataset.color; buildPickers(); renderDraftPreview();
     });
     $('#expGrid').addEventListener('click', function (e) {
       const b = e.target.closest('[data-exp]'); if (!b) return;
@@ -1132,7 +1102,7 @@
       doc.tasks.push({
         id: rid('t'), title: v, status: 'todo', by: clientId, nick: me.name, link: link || '',
         assignee: ass ? ass.name : '', assigneeId: ass ? ass.id : '',
-        assigneeColor: ass ? ass.color : '', assigneeConsonant: ass ? ass.consonant : '',
+        assigneeColor: ass ? ass.color : '', assigneeStyle: ass ? styleOf(ass) : '', assigneeConsonant: ass ? (ass.consonant || '') : '',
         at: Date.now(), updatedAt: Date.now()
       });
       $('#taskInput').value = '';

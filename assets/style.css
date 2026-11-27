@@ -365,17 +365,27 @@ input[type="text"]:focus, select:focus { border-color: var(--brand-2); backgroun
 .sheet .sub { margin: 0; font-size: 12.5px; color: var(--ink-2); }
 .preview-row { display: flex; gap: 14px; align-items: center; }
 .preview {
-  width: 96px; height: 96px; flex: none; border-radius: 18px; background: #fffaf0;
-  border: 3px dashed var(--line); display: grid; place-items: center; padding: 8px;
+  width: 104px; height: 104px; flex: none; border-radius: 18px; background: #fffaf0;
+  border: 3px dashed var(--line); display: grid; place-items: center; padding: 6px;
 }
+.preview svg { width: 100%; height: 100%; }
 .preview-fields { flex: 1; display: grid; gap: 5px; }
 .preview-fields label, .field label { font-size: 12.5px; font-weight: 700; color: var(--ink-2); }
 .field { display: grid; gap: 7px; }
 .grid-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.style-grid { gap: 7px; }
 .pick {
   min-width: 40px; padding: 6px 9px; border-radius: 11px; border: 2.5px solid var(--line);
   background: #fff; font-weight: 700; font-size: 15px; line-height: 1.2;
 }
+.pick.style-pick {
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+  width: 58px; padding: 4px 2px 3px; font-size: 10.5px; font-weight: 700; color: var(--ink-2);
+}
+.pick.style-pick .mini { width: 32px; height: 32px; display: block; }
+.pick.style-pick .mini svg { width: 100%; height: 100%; display: block; }
+.pick.style-pick .pn { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick.style-pick[aria-pressed="true"] .pn { color: var(--brand); }
 .pick[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
 .swatches { display: flex; flex-wrap: wrap; gap: 8px; }
 .sw {
@@ -466,7 +476,9 @@ input[type="text"]:focus, select:focus { border-color: var(--brand-2); backgroun
   .chat-card { height: calc(100dvh - 260px); min-height: 340px; }
   .msg { max-width: 94%; }
   .sheet { padding: 16px; gap: 12px; }
-  .preview { width: 76px; height: 76px; }
+  .preview { width: 86px; height: 86px; }
+  .pick.style-pick { width: 52px; }
+  .pick.style-pick .mini { width: 28px; height: 28px; }
   .notif-stack { right: 10px; width: min(320px, calc(100vw - 20px)); }
   .notif .n-body p { -webkit-line-clamp: 2; }
 }

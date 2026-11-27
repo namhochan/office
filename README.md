@@ -14,8 +14,11 @@
 | 💬 회의실 | 접속한 피클끼리 실시간 채팅. 상단에 안건·결정 사항을 고정(📌)할 수 있습니다. |
 | 💻 작업실 | 공유 작업 보드. 일감을 `오늘 할 일` / `진행 중` / `완료`로 옮기고(버튼 또는 드래그), 카드마다 결과 링크(URL)를 붙여 바로 열 수 있습니다. |
 
-캐릭터는 **한글 자음(ㅅ, ㄱ, ㄴ, ㅁ, ㅍ …)이 몸**이 되고 눈·표정·색을 고를 수 있습니다.
-기본 프로필은 한땀님 피클 **세라(ㅅ·보라)** 입니다.
+캐릭터는 머리·팔·다리가 있는 **귀여운 2D 사람 모양**입니다. `👤 내 캐릭터`에서 **스타일(헤어) 12종**
+(단발 · 포니테일 · 숏컷 · 웨이브 · 가르마 · 캡모자 · 헤드셋 · 비니 · 올림머리 · 삐죽 · 생머리 · 곱슬),
+**옷 색상 10종**, **표정 6종**(미소·활짝·집중·졸림·놀람·윙크), `🎲 랜덤`을 고를 수 있습니다.
+고른 색은 옷과 포인트(모자·리본·헤드셋)에 함께 적용되고, 오피스 맵·회의실 아바타·접속자 목록이 모두 같은 캐릭터로 보입니다.
+기본 프로필은 한땀님 피클 **세라(단발·보라)** 입니다. 구버전 프로필(자음만 있는 데이터)은 자동으로 헤어 스타일로 변환되어 그대로 열립니다.
 
 ## 접속 유지 · 최근 다녀간 피클
 
@@ -58,7 +61,7 @@ pickle-office/v1/<방>/sync     # {"from":"<id>"} → 각 클라이언트가 상
 ```json
 {
   "v": 1,
-  "chat": [{ "id": "m_1", "by": "c1", "nick": "세라", "consonant": "ㅅ", "color": "#7C5CFF",
+  "chat": [{ "id": "m_1", "by": "c1", "nick": "세라", "style": "bob", "color": "#7C5CFF",
              "text": "@한땀 확인했어요", "at": 1730000000000 }],
   "pins": [{ "id": "p_1", "text": "금요일 배포", "nick": "세라", "by": "c1", "at": 1730000000000 }],
   "tasks": [],
@@ -71,7 +74,7 @@ pickle-office/v1/<방>/sync     # {"from":"<id>"} → 각 클라이언트가 상
 참여 표시(접속 중으로 보이게 하려면 5초 안에 계속 갱신):
 
 ```json
-{ "id": "c1", "name": "세라", "consonant": "ㅅ", "color": "#7C5CFF", "exp": "smile",
+{ "id": "c1", "name": "세라", "style": "bob", "color": "#7C5CFF", "exp": "smile",
   "x": 22, "y": 26, "area": "meeting", "status": "자동 발행 중", "at": 1730000000000 }
 ```
 
@@ -87,4 +90,5 @@ GET      같은 경로에 EventSource(text/event-stream)로 구독
 
 - 정적 사이트이며 빌드 단계가 없습니다. `index.html`을 열면 바로 동작합니다.
 - 공용 브로커를 쓰므로 방 코드를 아는 사람은 내용을 볼 수 있습니다. 민감한 내용은 올리지 마세요.
-- 파일 구성: `index.html`, `assets/style.css`, `assets/app.js`, `assets/vendor/`(mqtt.js, Galmuri 픽셀 폰트), `tools/mqtt-probe.html`(연결 진단)
+- 파일 구성: `index.html`, `assets/style.css`, `assets/app.js`, `assets/avatar.js`(사람 캐릭터 SVG), `assets/vendor/`(mqtt.js, Galmuri 픽셀 폰트), `tools/mqtt-probe.html`(연결 진단)
+- 캐릭터 스타일 값: `bob` `ponytail` `short` `wave` `part` `cap` `headset` `beanie` `bun` `spiky` `long` `curly` (기본 `bob`)
