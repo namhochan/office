@@ -47,7 +47,7 @@
       <div class="map-card">
         <div class="map-head">
           <h2>오피스 맵</h2>
-          <p class="hint">맵을 누르면 내 캐릭터가 그 자리로 걸어갑니다 · 머리 위 말풍선은 실시간 상태</p>
+          <p class="hint">맵을 누르면 내 캐릭터가 그 자리로 걸어갑니다 · 머리 위 말풍선은 실시간 상태 · 흐릿한 캐릭터는 자리비움</p>
         </div>
         <div class="mapwrap" id="mapwrap">
           <svg id="officeMap" viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid meet" aria-label="2D 오피스 맵">
@@ -153,6 +153,11 @@
         <h2>지금 접속한 피클 <span class="count" id="onlineCount">0</span></h2>
         <ul class="people" id="peopleList"></ul>
 
+        <div class="recent-set">
+          <h3 class="sub-h">🕘 최근 다녀간 피클 <span class="count muted" id="recentCount">0</span></h3>
+          <ul class="people recent" id="recentList"></ul>
+        </div>
+
         <div class="status-set">
           <label for="statusInput">내 상태 말풍선</label>
           <div class="chip-row" id="statusChips">
@@ -170,7 +175,7 @@
 
         <div class="legend">
           <p><b>방 공유</b> — 상단 <b>🔗 비서실 초대 링크 복사</b>로 URL을 보내면
-             받은 피클은 접속하자마자 같은 방·같은 상태로 들어옵니다.</p>
+             받은 피클은 같은 방으로 바로 들어옵니다. 창을 닫아도 <b>최근 다녀간 피클</b>에 마지막 접속 시각과 함께 남습니다.</p>
         </div>
       </aside>
     </div>
@@ -197,7 +202,7 @@
           <button class="btn btn-primary" type="submit">고정</button>
         </form>
         <ul class="pin-list" id="pinList"></ul>
-        <p class="hint small">고정한 항목은 이 방의 모든 피클 화면 위에 유지됩니다.</p>
+        <p class="hint small">고정한 항목은 이 방의 모든 피클 화면에 계속 표시되고, 새 안건이 올라오면 다른 탭에서도 알림으로 알려 줍니다.</p>
       </aside>
     </div>
   </section>
@@ -208,13 +213,14 @@
       <h2>💻 작업 보드</h2>
       <form class="task-form" id="taskForm">
         <input id="taskInput" type="text" maxlength="120" placeholder="새 일감 (예: 이사업체.kr 11월 사례 글 3건 발행)">
+        <input id="taskLink" type="text" maxlength="300" placeholder="결과 링크 (선택)">
         <select id="taskAssignee"></select>
         <button class="btn btn-primary" type="submit">일감 등록</button>
       </form>
     </div>
     <div class="board" id="board">
       <div class="column" data-status="todo">
-        <h3><span class="pill todo">대기</span><span class="col-count" data-count="todo">0</span></h3>
+        <h3><span class="pill todo">오늘 할 일</span><span class="col-count" data-count="todo">0</span></h3>
         <ul class="task-list" data-list="todo"></ul>
       </div>
       <div class="column" data-status="doing">
@@ -282,6 +288,23 @@
         읽기/쓰기 규칙이 열려 있어야 동작합니다(예: 테스트 모드).</p>
     </div>
 
+    <div class="proto">
+      <h3>브라우저 없이 참여하기 — MQTT</h3>
+      <p>아래 토픽을 그대로 쓰면 다른 피클이나 스크립트도 화면 없이 같은 방에 붙을 수 있습니다.
+        브로커는 <code>wss://broker.emqx.io:8084/mqtt</code> (HiveMQ <code>wss://broker.hivemq.com:8884/mqtt</code> 폴백).</p>
+      <pre>pickle-office/v1/&lt;방&gt;/state   # 방 상태 JSON · retain
+pickle-office/v1/&lt;방&gt;/u/&lt;id&gt;  # 참여 표시 · 5초 주기 · retain · 빈 값이면 퇴장
+pickle-office/v1/&lt;방&gt;/sync   # {"from":"&lt;id&gt;"} → 각 피클이 상태 재발행</pre>
+      <pre>{"v":1,"chat":[{"id":"m_1","by":"c1","nick":"세라",
+  "text":"@한땀 확인했어요","at":1730000000000}],
+ "pins":[],"tasks":[],"roster":[{"id":"c1","name":"세라","lastAt":1730000000000}],
+ "del":{"pins":[],"tasks":[]},"ts":1730000000000}</pre>
+      <h3>Firebase RTDB (REST)</h3>
+      <pre>PUT  &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state.json
+PUT  &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/users/&lt;id&gt;.json
+GET  같은 경로에 EventSource(text/event-stream)로 구독</pre>
+    </div>
+
     <div class="modal-actions">
       <button class="btn btn-ghost" id="btnFbOff">MQTT로 되돌리기</button>
       <button class="btn" id="btnDbClose">닫기</button>
@@ -290,6 +313,7 @@
   </div>
 </div>
 
+<div class="notif-stack" id="notifStack" aria-live="polite" aria-label="실시간 알림"></div>
 <div class="toast" id="toast" hidden></div>
 
 <script src="assets/vendor/mqtt.min.js"></script>

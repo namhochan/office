@@ -21,9 +21,9 @@
   ];
   const DEFAULT_PROFILE = { name: '세라', consonant: 'ㅅ', color: '#7C5CFF', exp: 'smile', status: '자동 발행 중' };
   const AREA_LABEL = {
-    meeting: '회의실에서 회의 중',
-    work: '작업실에서 작업 중',
-    lounge: '휴게존에서 쉬는 중'
+    meeting: '회의실 · 회의 중',
+    work: '작업실 · 작업 중',
+    lounge: '휴게존 · 쉬는 중'
   };
   const BROKERS = [
     { label: 'EMQX', url: 'wss://broker.emqx.io:8084/mqtt' },
@@ -31,6 +31,10 @@
   ];
   const PRESENCE_TTL = 24000;
   const CHAT_MAX = 200;
+  const ROSTER_MAX = 60;      // 최근 다녀간 피클 보관 수
+  const RECENT_SHOW = 8;      // 우측 패널에 보여줄 최근 인원
+  const SAY_MS = 6000;        // 캐릭터 머리 위에 채팅 요약을 띄우는 시간
+  const FRESH_MS = 20000;     // 이 시간 안에 도착한 메시지만 알림
 
   /* ───────────── 유틸 ───────────── */
   const $ = (s, r) => (r || document).querySelector(s);
@@ -144,7 +148,7 @@
     return null;
   })();
 
-  let doc = { v: 1, chat: [], pins: [], tasks: [], del: { pins: [], tasks: [] }, ts: 0 };
+  let doc = { v: 1, chat: [], pins: [], tasks: [], roster: [], del: { pins: [], tasks: [] }, ts: 0 };
   const roster = new Map();          // id → presence
   const topicBase = 'pickle-office/v1/' + ROOM;
   const T_STATE = topicBase + '/state';
@@ -172,6 +176,14 @@
       chat: arr(d.chat).sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-CHAT_MAX),
       pins: arr(d.pins).sort((a, b) => (a.at || 0) - (b.at || 0)),
       tasks: arr(d.tasks),
+      roster: arr(d.roster).filter((r) => r && r.id).map(function (r) {
+        return {
+          id: String(r.id), name: r.name || '피클', consonant: r.consonant || 'ㅅ',
+          color: r.color || '#7C5CFF', exp: r.exp || 'smile',
+          x: typeof r.x === 'number' ? r.x : null, y: typeof r.y === 'number' ? r.y : null,
+          area: r.area || '', status: r.status || '', lastAt: r.lastAt || r.at || 0
+        };
+      }).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, ROSTER_MAX),
       del: { pins: arr(del.pins).slice(-200), tasks: arr(del.tasks).slice(-200) },
       ts: d.ts || 0
     };
@@ -199,11 +211,14 @@
       .sort((a, b) => (a.at || 0) - (b.at || 0));
     const tasks = unionBy(l.tasks, i.tasks, 'updatedAt')
       .filter((t) => !(taskDel.has(t.id) && taskDel.get(t.id) >= (t.updatedAt || 0)));
+    const rosterMerged = unionBy(l.roster, i.roster, 'lastAt')
+      .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, ROSTER_MAX);
     return {
       v: 1,
       chat: unionBy(l.chat, i.chat, 'at').sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-CHAT_MAX),
       pins: pins,
       tasks: tasks,
+      roster: rosterMerged,
       del: del,
       ts: Math.max(l.ts || 0, i.ts || 0)
     };
@@ -318,10 +333,13 @@
     } else if (topic.indexOf(T_USERS + '/') === 0) {
       const id = topic.slice((T_USERS + '/').length);
       if (!id || id === clientId) return;
-      if (payload.length === 0) { roster.delete(id); renderChars(); renderPeople(); }
+      if (payload.length === 0) { roster.delete(id); renderChars(); renderPeople(); scheduleRosterSync(); }
       else {
         const prev = roster.get(id);
-        if (!prev || (data.at || 0) >= (prev.at || 0)) { roster.set(id, data); renderChars(); renderPeople(); renderStatusLine(); }
+        if (!prev || (data.at || 0) >= (prev.at || 0)) {
+          roster.set(id, data); touchRoster(data);
+          renderChars(); renderPeople(); renderStatusLine();
+        }
       }
     }
   }
@@ -384,6 +402,7 @@
         }
       }
     }
+    detectChat(); detectPins();
     saveLocal();
   }
   function subscribeFbUsers() {
@@ -398,7 +417,7 @@
         });
       }
       roster.clear();
-      next.forEach(function (v, k) { roster.set(k, v); });
+      next.forEach(function (v, k) { roster.set(k, v); touchRoster(v); });
       renderChars(); renderPeople(); renderStatusLine();
     });
   }
@@ -414,9 +433,11 @@
   /* ───────────── 상태 발행 ───────────── */
   function applyIncomingState(incoming) {
     const before = JSON.stringify(doc);
+    const rBefore = rosterSig(doc);
     const merged = mergeDoc(doc, incoming);
     doc = merged;
     const ni = normalise(incoming);
+    detectChat(); detectPins();
     const sig = (d) => JSON.stringify({
       chat: d.chat.map((m) => [m.id, m.at]), pins: d.pins.map((m) => [m.id, m.at]),
       tasks: d.tasks.map((m) => [m.id, m.updatedAt]),
@@ -425,6 +446,7 @@
     const mergedJSON = sig(merged);
     const incomingJSON = sig(ni);
     if (before !== JSON.stringify(merged)) { saveLocal(); renderAll(); }
+    if (rBefore !== rosterSig(merged)) { renderChars(); renderPeople(); }
     if (mergedJSON !== incomingJSON) publishState(500);
   }
 
@@ -434,6 +456,7 @@
       doc.ts = Date.now();
       const payload = {
         v: 1, chat: doc.chat.slice(-CHAT_MAX), pins: doc.pins, tasks: doc.tasks,
+        roster: doc.roster || [],
         del: doc.del || { pins: [], tasks: [] }, ts: doc.ts, by: me ? me.name : ''
       };
       const j = JSON.stringify(payload);
@@ -461,6 +484,43 @@
       at: Date.now()
     };
   }
+
+  /* ───────────── 최근 다녀간 피클 명단(state.roster) ───────────── */
+  let rosterPublishTimer = null;
+  let rosterSavedAt = 0;
+  function rosterSig(d) {
+    return (d && d.roster ? d.roster : []).map(function (r) {
+      return r.id + ':' + (r.lastAt || 0) + ':' + (r.name || '') + ':' + (r.status || '') + ':' + r.x + ',' + r.y;
+    }).join('|');
+  }
+  function touchRoster(p) {
+    if (!p || !p.id) return;
+    const rec = {
+      id: String(p.id), name: p.name || '피클', consonant: p.consonant || 'ㅅ',
+      color: p.color || '#7C5CFF', exp: p.exp || 'smile',
+      x: typeof p.x === 'number' ? p.x : null, y: typeof p.y === 'number' ? p.y : null,
+      area: p.area || (typeof p.x === 'number' ? areaOf(p.x, p.y) : ''),
+      status: p.status || '', lastAt: p.at || Date.now()
+    };
+    doc.roster = Array.isArray(doc.roster) ? doc.roster : [];
+    const i = doc.roster.findIndex(function (r) { return r.id === rec.id; });
+    let isNew = false;
+    if (i >= 0) {
+      if ((doc.roster[i].lastAt || 0) > rec.lastAt) return;
+      doc.roster[i] = Object.assign({}, doc.roster[i], rec);
+    } else {
+      doc.roster.push(rec);
+      isNew = true;
+    }
+    doc.roster.sort(function (a, b) { return (b.lastAt || 0) - (a.lastAt || 0); });
+    if (doc.roster.length > ROSTER_MAX) doc.roster.length = ROSTER_MAX;
+    if (Date.now() - rosterSavedAt > 15000) { rosterSavedAt = Date.now(); saveLocal(); }
+    if (isNew) scheduleRosterSync();
+  }
+  function scheduleRosterSync() {
+    clearTimeout(rosterPublishTimer);
+    rosterPublishTimer = setTimeout(function () { publishState(0); }, 1200);
+  }
   function publishPresence(force) {
     if (!me) return;
     const p = myPresence();
@@ -474,6 +534,7 @@
     }
     const mine = roster.get(clientId);
     roster.set(clientId, p);
+    touchRoster(p);
     if (!mine || force) renderPeople();
     renderChars();
   }
@@ -484,45 +545,140 @@
     return x < 42 ? 'meeting' : 'work';
   }
   const charEls = new Map();
+  const sayMap = new Map();
+  let sayTimer = null;
+
+  function agoStr(t) {
+    const d = Math.max(0, Date.now() - (t || 0));
+    if (d < 60000) return '방금 전';
+    if (d < 3600000) return Math.floor(d / 60000) + '분 전';
+    if (d < 86400000) return Math.floor(d / 3600000) + '시간 전';
+    if (d < 2592000000) return Math.floor(d / 86400000) + '일 전';
+    return Math.floor(d / 2592000000) + '개월 전';
+  }
+
+  /* 같은 자리에 모인 피클끼리 얼굴이 가려지지 않도록 자동 분산(충돌 회피) */
+  const MAP_W = 1000, MAP_H = 620, CHAR_GAP = 66;
+  function layoutChars(list) {
+    const box = { x0: 44, x1: 956, y0: 48, y1: 572 };
+    const placed = [];
+    const out = new Map();
+    const sorted = list.slice().sort(function (a, b) {
+      const am = a.id === clientId ? 0 : 1;
+      const bm = b.id === clientId ? 0 : 1;
+      if (am !== bm) return am - bm;                 // 내 캐릭터 자리 우선
+      return String(a.id) < String(b.id) ? -1 : 1;   // 나머지는 id 순으로 고정 배치
+    });
+    function isFree(x, y) {
+      for (let i = 0; i < placed.length; i++) {
+        if (Math.abs(placed[i].x - x) < CHAR_GAP && Math.abs(placed[i].y - y) < CHAR_GAP) return false;
+      }
+      return true;
+    }
+    sorted.forEach(function (p) {
+      const bx = clamp(((p.x == null ? 50 : p.x) / 100) * MAP_W, box.x0, box.x1);
+      const by = clamp(((p.y == null ? 50 : p.y) / 100) * MAP_H, box.y0, box.y1);
+      let px = bx, py = by;
+      if (!isFree(bx, by)) {
+        let ok = false;
+        for (let ring = 1; ring <= 9 && !ok; ring++) {
+          const r = ring * 66;
+          for (let k = 0; k < 12 && !ok; k++) {
+            const a = (k / 12) * Math.PI * 2 + ring * 0.2618;
+            const cx = clamp(bx + Math.cos(a) * r, box.x0, box.x1);
+            const cy = clamp(by + Math.sin(a) * r, box.y0, box.y1);
+            if (isFree(cx, cy)) { px = cx; py = cy; ok = true; }
+          }
+        }
+      }
+      placed.push({ x: px, y: py });
+      out.set(p.id, { x: (px / MAP_W) * 100, y: (py / MAP_H) * 100 });
+    });
+    return out;
+  }
+
+  /* 접속 중 + 최근 다녀간(오프라인) 피클을 한 번에 */
+  function mapMembers() {
+    const t = Date.now();
+    const online = [];
+    roster.forEach(function (p) { if (p && p.id && t - (p.at || 0) < PRESENCE_TTL) online.push(p); });
+    const onlineIds = new Set(online.map(function (p) { return p.id; }));
+    const offline = (doc.roster || []).filter(function (r) {
+      return r && r.id && !onlineIds.has(r.id);
+    }).slice(0, 24).map(function (r) {
+      return {
+        id: r.id, name: r.name, consonant: r.consonant, color: r.color, exp: r.exp,
+        x: r.x, y: r.y, area: r.area, status: r.status, at: r.lastAt, off: true
+      };
+    });
+    return { online: online, all: online.concat(offline) };
+  }
+
   function renderChars() {
     const wrap = $('#chars');
     if (!wrap) return;
-    const all = Array.from(roster.values());
+    const members = mapMembers();
+    const pos = layoutChars(members.all);
     const seen = new Set();
-    all.forEach(function (p) {
+    members.all.forEach(function (p) {
       if (!p || !p.id) return;
       seen.add(p.id);
       let el = charEls.get(p.id);
       if (!el) {
         el = document.createElement('div');
-        el.className = 'ch' + (p.id === clientId ? ' me' : '');
+        el.className = 'ch';
         el.dataset.id = p.id;
-        el.innerHTML = '<div class="bubble"></div><div class="avatarbox"></div><div class="nametag"></div>';
+        el.innerHTML = '<div class="say" hidden></div><div class="bubble"></div><div class="avatarbox"></div><div class="nametag"></div>';
         wrap.appendChild(el);
         charEls.set(p.id, el);
       }
-      const expNow = p.exp || 'smile';
-      const colorNow = p.color || '#7C5CFF';
+      el.classList.toggle('me', p.id === clientId);
+      el.classList.toggle('off', !!p.off);
       const consNow = p.consonant || 'ㅅ';
+      const colorNow = p.color || '#7C5CFF';
+      const expNow = p.exp || 'smile';
       const sig = consNow + colorNow + expNow;
       if (el.dataset.sig !== sig) {
         el.dataset.sig = sig;
         $('.avatarbox', el).innerHTML = avatarSVG({ consonant: consNow, color: colorNow, exp: expNow });
       }
-      el.style.left = clamp(p.x == null ? 50 : p.x, 4, 96) + '%';
-      el.style.top = clamp(p.y == null ? 50 : p.y, 7, 94) + '%';
-      const label = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area || areaOf(p.x, p.y)] || '대기 중');
+      const xy = pos.get(p.id) || { x: p.x, y: p.y };
+      el.style.left = clamp(xy.x, 3, 97) + '%';
+      el.style.top = clamp(xy.y, 4, 96) + '%';
+      const baseLabel = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area || areaOf(p.x, p.y)] || '대기 중');
+      const label = p.off ? ('자리비움 · ' + agoStr(p.at)) : baseLabel;
       const bub = $('.bubble', el);
-      const bubTxt = (p.id === clientId ? '' : '') + label;
-      if (bub.textContent !== bubTxt) bub.textContent = bubTxt;
+      if (bub.textContent !== label) bub.textContent = label;
       bub.title = label;
       $('.nametag', el).textContent = p.name || '피클';
       el.title = (p.name || '피클') + ' · ' + label;
+      const say = sayMap.get(p.id);
+      const sayEl = $('.say', el);
+      if (say && say.until > Date.now()) {
+        if (sayEl.textContent !== say.text) sayEl.textContent = say.text;
+        sayEl.hidden = false;
+      } else if (sayEl) {
+        sayEl.hidden = true;
+      }
     });
     charEls.forEach(function (el, id) {
       if (!seen.has(id)) { el.remove(); charEls.delete(id); }
     });
-    $('#onlineCount').textContent = String(all.filter((p) => p && p.id).length);
+    const oc = $('#onlineCount');
+    if (oc) oc.textContent = String(members.online.length);
+  }
+
+  /* 방금 온 회의실 메시지를 보낸 피클 머리 위에 잠시 보여 준다 */
+  function showSpeech(id, text) {
+    if (!id || !text) return;
+    sayMap.set(id, { text: String(text).replace(/\s+/g, ' ').slice(0, 60), until: Date.now() + SAY_MS });
+    renderChars();
+    clearTimeout(sayTimer);
+    sayTimer = setTimeout(function () {
+      const t = Date.now();
+      sayMap.forEach(function (s, k) { if (s.until <= t) sayMap.delete(k); });
+      renderChars();
+    }, SAY_MS + 60);
   }
 
   function moveMeTo(x, y) {
@@ -553,6 +709,13 @@
     if (me) out.unshift(Object.assign(myPresence(), { _me: true }));
     return out;
   }
+  function recentMembers() {
+    const liveIds = new Set(liveMembers().map(function (p) { return p.id; }));
+    liveIds.add(clientId);
+    return (doc.roster || []).filter(function (r) {
+      return r && r.id && !liveIds.has(r.id);
+    }).slice(0, RECENT_SHOW);
+  }
   function renderPeople() {
     const ul = $('#peopleList');
     if (!ul) return;
@@ -566,9 +729,20 @@
         '</li>';
     }).join('') +
       (list.length <= 1
-        ? '<li><span class="who"><b>아직 나 혼자예요</b><small>🔗 초대 링크를 보내면 다른 피클이 들어옵니다</small></span></li>'
+        ? '<li class="only-me"><span class="who"><b>아직 나 혼자예요</b><small>🔗 초대 링크를 보내면 다른 피클이 들어옵니다</small></span></li>'
         : '');
-    $('#onlineCount').textContent = String(list.length);
+    const rl = $('#recentList');
+    const rec = recentMembers();
+    if ($('#recentCount')) $('#recentCount').textContent = String(rec.length);
+    if (rl) {
+      rl.innerHTML = rec.length ? rec.map(function (r) {
+        return '<li>' +
+          '<span class="ava">' + avatarSVG({ consonant: r.consonant || 'ㅅ', color: r.color || '#7C5CFF', exp: r.exp || 'smile' }, 30) + '</span>' +
+          '<span class="who"><b>' + esc(r.name || '피클') + '</b><small>자리비움 · ' + agoStr(r.lastAt) + '</small></span>' +
+          '</li>';
+      }).join('') : '<li class="empty-recent"><span class="who"><b>아직 없습니다</b><small>한 번 입장한 피클은 여기에 남습니다</small></span></li>';
+    }
+    if ($('#onlineCount')) $('#onlineCount').textContent = String(list.length);
     renderStatusLine();
     renderAssigneeOptions();
   }
@@ -579,9 +753,129 @@
     el.textContent = '지금 ' + n + '명 접속 · 메시지는 접속한 모든 피클 화면에 즉시 나타납니다';
   }
 
+  /* ───────────── 알림: 멘션 · 새 글 · 새 안건 ───────────── */
+  let unread = 0, unreadMention = 0;
+  const notifEls = [];
+  const seenChat = new Set();
+  const seenPins = new Set();
+  let noticesReady = false;
+
+  function paintBadge() {
+    const b = $('#chatBadge');
+    if (!b) return;
+    if (unread <= 0) {
+      b.hidden = true; b.textContent = '0';
+      b.classList.remove('mention'); b.removeAttribute('title');
+      return;
+    }
+    b.hidden = false;
+    b.classList.toggle('mention', unreadMention > 0);
+    b.textContent = unreadMention > 0 ? '@' + unreadMention : String(unread);
+    b.title = unreadMention > 0
+      ? '나를 부른 메시지 ' + unreadMention + '건 · 새 메시지 ' + unread + '건'
+      : '새 메시지 ' + unread + '건';
+  }
+  function addUnread(n, m) {
+    unread += Math.max(0, n || 0);
+    unreadMention += Math.max(0, m || 0);
+    paintBadge();
+  }
+  function clearUnread() { unread = 0; unreadMention = 0; paintBadge(); }
+
+  function mentionsMe(text) {
+    if (!me || !me.name) return false;
+    const hay = String(text || '').toLowerCase();
+    const needle = '@' + String(me.name).toLowerCase();
+    let i = hay.indexOf(needle);
+    while (i >= 0) {
+      const after = hay.charAt(i + needle.length);
+      if (!after || !/[0-9a-z가-힣ㄱ-ㅎ_]/.test(after)) return true;
+      i = hay.indexOf(needle, i + 1);
+    }
+    return false;
+  }
+
+  function notify(n) {
+    const stack = $('#notifStack');
+    if (!stack) return;
+    while (notifEls.length >= 3) {
+      const old = notifEls.shift();
+      if (old && old.parentNode) old.remove();
+    }
+    const el = document.createElement('div');
+    el.className = 'notif' + (n.mention ? ' mention' : '') + (n.kind ? ' k-' + n.kind : '');
+    el.innerHTML =
+      '<span class="n-ava">' + (n.avatarHtml || esc(n.emoji || '🔔')) + '</span>' +
+      '<div class="n-body"><b>' + esc(n.title || '알림') + '</b>' +
+      (n.text ? '<p>' + esc(n.text) + '</p>' : '') + '</div>' +
+      '<button class="n-x" type="button" aria-label="알림 닫기">✕</button>';
+    let done = false;
+    const close = function () {
+      if (done) return;
+      done = true;
+      const i = notifEls.indexOf(el);
+      if (i >= 0) notifEls.splice(i, 1);
+      el.classList.add('out');
+      setTimeout(function () { el.remove(); }, 240);
+    };
+    $('.n-x', el).addEventListener('click', function (ev) { ev.stopPropagation(); close(); });
+    el.addEventListener('click', function () {
+      if (n.view) setView(n.view);
+      close();
+    });
+    stack.appendChild(el);
+    notifEls.push(el);
+    setTimeout(close, n.mention ? 9000 : 6000);
+  }
+
+  function baselineNotices() {
+    (doc.chat || []).forEach(function (m) { if (m && m.id) seenChat.add(m.id); });
+    (doc.pins || []).forEach(function (p) { if (p && p.id) seenPins.add(p.id); });
+    noticesReady = true;
+  }
+
+  function detectChat() {
+    if (!noticesReady) { baselineNotices(); return; }
+    const t = Date.now();
+    const fresh = [];
+    (doc.chat || []).forEach(function (m) {
+      if (!m || !m.id || seenChat.has(m.id)) return;
+      seenChat.add(m.id);
+      if (m.kind === 'sys' || m.by === clientId) return;
+      if (t - (m.at || 0) > FRESH_MS) return;
+      fresh.push(m);
+    });
+    if (!fresh.length) return;
+    const away = !$('#view-meeting').classList.contains('is-active');
+    let mCount = 0;
+    fresh.forEach(function (m) { if (mentionsMe(m.text)) mCount++; });
+    if (away) addUnread(fresh.length, mCount);
+    fresh.slice(-3).forEach(function (m) {
+      const mention = mentionsMe(m.text);
+      if (!mention && !away) return;
+      showSpeech(m.by, m.text);
+      notify({
+        kind: 'chat', mention: mention, view: 'meeting',
+        avatarHtml: avatarSVG({ consonant: m.consonant || 'ㅅ', color: m.color || '#7C5CFF', exp: 'smile' }, 30),
+        title: mention ? ((m.nick || '피클') + ' 님이 나를 불렀어요') : ('💬 ' + (m.nick || '피클')),
+        text: m.text
+      });
+    });
+  }
+
+  function detectPins() {
+    if (!noticesReady) { baselineNotices(); return; }
+    const t = Date.now();
+    (doc.pins || []).forEach(function (p) {
+      if (!p || !p.id || seenPins.has(p.id)) return;
+      seenPins.add(p.id);
+      if (p.by === clientId) return;
+      if (t - (p.at || 0) > 60000) return;
+      notify({ kind: 'pin', view: 'meeting', emoji: '📌', title: '새 안건 · ' + (p.nick || '피클'), text: p.text });
+    });
+  }
+
   /* ───────────── 렌더: 회의실 ───────────── */
-  let unread = 0;
-  let lastChatCount = doc.chat.length;
   function renderChat() {
     const log = $('#chatLog');
     if (!log) return;
@@ -599,17 +893,12 @@
       }).join('');
     }
     if (nearBottom) log.scrollTop = log.scrollHeight;
-    const newly = doc.chat.length - lastChatCount;
-    lastChatCount = doc.chat.length;
-    if (newly > 0 && !$('#view-meeting').classList.contains('is-active')) {
-      unread += newly;
-      const b = $('#chatBadge'); b.hidden = false; b.textContent = String(unread);
-    }
   }
   function sendChat(text) {
     if (!me) return;
     doc.chat.push({ id: rid('m'), by: clientId, nick: me.name, consonant: me.consonant, color: me.color, text: text, at: Date.now() });
     doc.chat = doc.chat.slice(-CHAT_MAX);
+    seenChat.add(doc.chat[doc.chat.length - 1].id);
     saveLocal(); renderChat(); publishState(60);
   }
 
@@ -622,6 +911,16 @@
         '<button class="icon-btn" data-unpin="' + esc(p.id) + '" title="고정 해제">✕</button></li>';
     }).join('');
   }
+  function normaliseUrl(v) {
+    let s = String(v || '').trim();
+    if (!s) return '';
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = 'https://' + s.replace(/^\/+/, '');
+    if (!/^https?:\/\/[^\s/]+\.[^\s]+/i.test(s)) return '';
+    return s.slice(0, 500);
+  }
+  function linkHost(u) {
+    try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return '링크'; }
+  }
   function renderWork() {
     const cols = { todo: [], doing: [], done: [] };
     doc.tasks.forEach(function (t) { (cols[t.status] || cols.todo).push(t); });
@@ -632,13 +931,18 @@
       ul.innerHTML = cols[k].map(function (t) {
         const who = t.assignee ? t.assignee : '담당 미정';
         const av = t.assigneeColor ? avatarSVG({ consonant: t.assigneeConsonant || 'ㅅ', color: t.assigneeColor, exp: 'smile' }, 18) : '';
+        const link = t.link
+          ? '<a class="t-link" href="' + esc(t.link) + '" target="_blank" rel="noopener noreferrer" draggable="false" title="' + esc(t.link) + '">🔗 ' + esc(linkHost(t.link)) + '</a>'
+          : '<span class="t-nolink">🔗 결과 링크 없음</span>';
         return '<li class="task ' + (k === 'done' ? 'done' : '') + '" draggable="true" data-task="' + esc(t.id) + '">' +
           '<div class="t-title">' + esc(t.title) + '</div>' +
+          '<div class="t-linkrow">' + link + '</div>' +
           '<div class="t-meta">' + av + '<span>' + esc(who) + '</span>' +
           '<span class="t-actions">' +
-          (k !== 'todo' ? '<button data-move="todo" data-id="' + esc(t.id) + '">◀ 대기</button>' : '') +
+          (k !== 'todo' ? '<button data-move="todo" data-id="' + esc(t.id) + '">◀ 할 일</button>' : '') +
           (k !== 'doing' ? '<button data-move="doing" data-id="' + esc(t.id) + '">' + (k === 'done' ? '↺ 진행' : '▶ 진행') + '</button>' : '') +
           (k !== 'done' ? '<button data-move="done" data-id="' + esc(t.id) + '">✓ 완료</button>' : '') +
+          '<button data-link="' + esc(t.id) + '" title="결과 링크 넣기/바꾸기">🔗</button>' +
           '<button data-del="' + esc(t.id) + '" title="삭제">✕</button>' +
           '</span></div></li>';
       }).join('');
@@ -729,7 +1033,7 @@
   function setView(v) {
     $$('.tab').forEach(function (t) { t.classList.toggle('is-active', t.dataset.view === v); });
     $$('.view').forEach(function (s) { s.classList.toggle('is-active', s.id === 'view-' + v); });
-    if (v === 'meeting') { unread = 0; const b = $('#chatBadge'); b.hidden = true; setTimeout(function () { const log = $('#chatLog'); log.scrollTop = log.scrollHeight; }, 30); }
+    if (v === 'meeting') { clearUnread(); setTimeout(function () { const log = $('#chatLog'); log.scrollTop = log.scrollHeight; }, 30); }
     if (me && v === 'meeting' && me.area !== 'meeting') walkInto('meeting');
     if (me && v === 'work' && me.area !== 'work') walkInto('work');
     if (v === 'office') renderChars();
@@ -816,20 +1120,39 @@
       e.preventDefault();
       const v = $('#taskInput').value.trim();
       if (!v || !me) return;
+      const linkRaw = ($('#taskLink') ? $('#taskLink').value : '').trim();
+      const link = normaliseUrl(linkRaw);
+      if (linkRaw && !link) { toast('결과 링크는 http:// 또는 https:// 주소로 넣어 주세요'); return; }
       const assId = $('#taskAssignee').value;
       const ass = assId ? liveMembers().find(function (p) { return p.id === assId; }) : null;
       doc.tasks.push({
-        id: rid('t'), title: v, status: 'todo', by: clientId, nick: me.name,
+        id: rid('t'), title: v, status: 'todo', by: clientId, nick: me.name, link: link || '',
         assignee: ass ? ass.name : '', assigneeId: ass ? ass.id : '',
         assigneeColor: ass ? ass.color : '', assigneeConsonant: ass ? ass.consonant : '',
         at: Date.now(), updatedAt: Date.now()
       });
       $('#taskInput').value = '';
+      if ($('#taskLink')) $('#taskLink').value = '';
       saveLocal(); renderWork(); publishState(60);
+      toast(link ? '일감을 등록하고 결과 링크도 붙였습니다' : '일감을 등록했습니다');
     });
     $('#board').addEventListener('click', function (e) {
       const mv = e.target.closest('[data-move]');
       const dl = e.target.closest('[data-del]');
+      const lk = e.target.closest('[data-link]');
+      if (lk) {
+        const task = doc.tasks.find(function (x) { return x.id === lk.dataset.link; });
+        if (!task) return;
+        const raw = window.prompt('결과 링크(URL)를 넣어 주세요.\n비우고 확인을 누르면 링크를 지웁니다.', task.link || '');
+        if (raw == null) return;
+        const url = normaliseUrl(raw);
+        if (raw.trim() && !url) { toast('http:// 또는 https:// 주소 형식을 확인해 주세요'); return; }
+        task.link = url;
+        task.updatedAt = Date.now();
+        saveLocal(); renderWork(); publishState(60);
+        toast(url ? '결과 링크를 저장했습니다' : '결과 링크를 지웠습니다');
+        return;
+      }
       if (dl) {
         const tid = dl.dataset.del;
         doc.tasks = doc.tasks.filter(function (t) { return t.id !== tid; });
@@ -905,12 +1228,14 @@
     me.status = String(v || '').trim().slice(0, 24);
     store('pjo_me', JSON.stringify(me));
     publishPresence(true);
-    toast(me.status ? '상태: ' + me.status : '상태 말풍선을 기본값으로');
+    toast(me.status ? '상태: ' + me.status : '상태를 기본값으로 되돌렸습니다');
   }
 
   /* ───────────── 주기 작업 ───────────── */
   function tick() {
     if (me) publishPresence(false);
+    tick._n = (tick._n || 0) + 1;
+    if (tick._n % 6 === 0) renderPeople();   // 'N분 전' 등 상대 시간 갱신
   }
   function prune() {
     const t = Date.now();
@@ -919,13 +1244,15 @@
       if (id === clientId) return;
       if (t - (p.at || 0) > PRESENCE_TTL) { roster.delete(id); changed = true; }
     });
-    if (changed) { renderChars(); renderPeople(); }
+    if (changed) { renderChars(); renderPeople(); scheduleRosterSync(); }
   }
 
   /* ───────────── 시작 ───────────── */
   function boot() {
     $('#roomCode').textContent = ROOM;
     $('#statusInput').value = me ? (me.status || '') : '';
+    baselineNotices();
+    syncNotifOffset();
     bind();
     initMapClicks();
     renderAll();
@@ -939,6 +1266,19 @@
 
     setInterval(tick, 5000);
     setInterval(prune, 4000);
+  }
+
+  /* 토스트 스택을 상단 바 바로 열기에 붙인다 (반응형 대응) */
+  function syncNotifOffset() {
+    const bar = $('.topbar');
+    if (!bar) return;
+    const set = function () {
+      const h = Math.round(bar.getBoundingClientRect().height + 10);
+      document.documentElement.style.setProperty('--notif-top', h + 'px');
+    };
+    set();
+    window.addEventListener('resize', set);
+    setTimeout(set, 400);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
