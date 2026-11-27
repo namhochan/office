@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MQTT 진단 · 피클 비서실</title>
+<style>
+  body { font-family: ui-monospace, Menlo, Consolas, monospace; background:#1b1b20; color:#e6e6ea; margin:0; padding:16px; font-size:13px; }
+  h1 { font-size:15px; margin:0 0 10px; }
+  .row { display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
+  input, button { font: inherit; padding:6px 10px; border-radius:8px; border:1px solid #3a3a44; background:#25252c; color:#e6e6ea; }
+  #log { white-space:pre-wrap; word-break:break-all; }
+  .ev { border-bottom:1px solid #2c2c34; padding:4px 0; }
+  .t { color:#8ab4ff; }
+  .r { color:#8fe3a0; font-weight:700; }
+  .e { color:#ff8f8f; }
+</style>
+</head>
+<body>
+<h1>MQTT 진단 페이지 — 피클 비서실 (pickle-office/v1/&lt;room&gt;/# 구독)</h1>
+<div class="row">
+  <input id="room" placeholder="room code" style="width:220px">
+  <button id="go">구독 / 연결</button>
+  <button id="clear">지우기</button>
+  <span id="st">-</span>
+</div>
+<div id="log"></div>
+<script src="../assets/vendor/mqtt.min.js"></script>
+<script>
+(function () {
+  var log = document.getElementById('log'), st = document.getElementById('st');
+  var q = new URLSearchParams(location.search);
+  document.getElementById('room').value = q.get('room') || 'office-test';
+  var client = null;
+  function add(cls, txt) {
+    var d = document.createElement('div');
+    d.className = 'ev ' + (cls || '');
+    d.textContent = new Date().toLocaleTimeString() + '  ' + txt;
+    log.appendChild(d);
+  }
+  document.getElementById('clear').onclick = function () { log.innerHTML = ''; };
+  document.getElementById('go').onclick = function () {
+    var room = (document.getElementById('room').value || '').trim();
+    if (client) { try { client.end(true); } catch (e) {} }
+    var t = 'pickle-office/v1/' + room + '/#';
+    client = mqtt.connect('wss://broker.emqx.io:8084/mqtt', {
+      clientId: 'probe_' + Math.random().toString(36).slice(2, 8), clean: true, reconnectPeriod: 2000
+    });
+    client.on('connect', function () {
+      st.textContent = 'connected · ' + t;
+      add('r', 'SUBSCRIBE ' + t);
+      client.subscribe(t, { qos: 0 });
+      client.publish('pickle-office/v1/' + room + '/probe', JSON.stringify({ hello: 'probe', at: Date.now() }), { retain: false });
+    });
+    client.on('message', function (topic, payload) {
+      var s = payload.toString();
+      var tag = payload.retain ? 'RETAIN' : 'live';
+      add('', '[' + tag + '] ' + topic + '  (' + s.length + 'B)\n    ' + s.slice(0, 700));
+    });
+    client.on('error', function (e) { add('e', 'ERROR ' + e.message); });
+    client.on('close', function () { st.textContent = 'closed'; });
+  };
+})();
+</script>
+</body>
+</html>

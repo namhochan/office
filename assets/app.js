@@ -64,41 +64,41 @@
     const ink = '#3a3226';
     switch (exp) {
       case 'happy':
-        return `<path d="M34 47 q6 -8 12 0" stroke="${ink}" stroke-width="3.6" fill="none" stroke-linecap="round"/>
-                <path d="M54 47 q6 -8 12 0" stroke="${ink}" stroke-width="3.6" fill="none" stroke-linecap="round"/>`;
+        return `<path d="M36 48 q5 -7 10 0" stroke="${ink}" stroke-width="3.2" fill="none" stroke-linecap="round"/>
+                <path d="M54 48 q5 -7 10 0" stroke="${ink}" stroke-width="3.2" fill="none" stroke-linecap="round"/>`;
       case 'focus':
-        return `<line x1="34" y1="46" x2="46" y2="46" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>
-                <line x1="54" y1="46" x2="66" y2="46" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>`;
+        return `<line x1="36" y1="47" x2="45" y2="47" stroke="${ink}" stroke-width="3.4" stroke-linecap="round"/>
+                <line x1="55" y1="47" x2="64" y2="47" stroke="${ink}" stroke-width="3.4" stroke-linecap="round"/>`;
       case 'sleep':
-        return `<path d="M34 46 q6 6 12 0" stroke="${ink}" stroke-width="3.4" fill="none" stroke-linecap="round"/>
-                <path d="M54 46 q6 6 12 0" stroke="${ink}" stroke-width="3.4" fill="none" stroke-linecap="round"/>`;
+        return `<path d="M36 47 q5 5 10 0" stroke="${ink}" stroke-width="3" fill="none" stroke-linecap="round"/>
+                <path d="M54 47 q5 5 10 0" stroke="${ink}" stroke-width="3" fill="none" stroke-linecap="round"/>`;
       case 'surprise':
-        return `<circle cx="40" cy="45" r="6.4" fill="#fff" stroke="${ink}" stroke-width="2"/>
-                <circle cx="40" cy="45" r="3" fill="${ink}"/>
-                <circle cx="60" cy="45" r="6.4" fill="#fff" stroke="${ink}" stroke-width="2"/>
-                <circle cx="60" cy="45" r="3" fill="${ink}"/>`;
+        return `<circle cx="41" cy="46" r="5" fill="#fff" stroke="${ink}" stroke-width="1.8"/>
+                <circle cx="41" cy="46" r="2.4" fill="${ink}"/>
+                <circle cx="59" cy="46" r="5" fill="#fff" stroke="${ink}" stroke-width="1.8"/>
+                <circle cx="59" cy="46" r="2.4" fill="${ink}"/>`;
       case 'wink':
-        return `<path d="M34 46 q6 -7 12 0" stroke="${ink}" stroke-width="3.6" fill="none" stroke-linecap="round"/>
-                <circle cx="60" cy="45" r="4.2" fill="${ink}"/>`;
+        return `<path d="M36 47 q5 -6 10 0" stroke="${ink}" stroke-width="3.2" fill="none" stroke-linecap="round"/>
+                <circle cx="59" cy="46" r="3.6" fill="${ink}"/>`;
       default: // smile
-        return `<circle cx="40" cy="45" r="4.3" fill="${ink}"/><circle cx="60" cy="45" r="4.3" fill="${ink}"/>
-                <circle cx="41.6" cy="43.4" r="1.3" fill="#fff"/><circle cx="61.6" cy="43.4" r="1.3" fill="#fff"/>`;
+        return `<circle cx="41" cy="46" r="3.6" fill="${ink}"/><circle cx="59" cy="46" r="3.6" fill="${ink}"/>
+                <circle cx="42.3" cy="44.8" r="1.1" fill="#fff"/><circle cx="60.3" cy="44.8" r="1.1" fill="#fff"/>`;
     }
   }
   function mouthFor(exp) {
     const ink = '#3a3226';
     switch (exp) {
       case 'happy':
-        return `<path d="M42 55 q8 10 16 0 q-8 4 -16 0" fill="${ink}"/>`;
+        return `<path d="M44 53 q6 7 12 0 q-6 3 -12 0" fill="${ink}"/>`;
       case 'focus':
-        return `<line x1="46" y1="57" x2="54" y2="57" stroke="${ink}" stroke-width="3.2" stroke-linecap="round"/>`;
+        return `<line x1="47" y1="54" x2="53" y2="54" stroke="${ink}" stroke-width="2.8" stroke-linecap="round"/>`;
       case 'sleep':
-        return `<ellipse cx="50" cy="57" rx="3" ry="2.6" fill="${ink}"/>
-                <text x="72" y="34" font-size="15" fill="${shade('#9a8f7c', 10)}" font-family="Galmuri11, sans-serif">z</text>`;
+        return `<ellipse cx="50" cy="54" rx="2.6" ry="2.2" fill="${ink}"/>
+                <text x="69" y="30" font-size="14" fill="${shade('#9a8f7c', 10)}" font-family="Galmuri11, sans-serif">z</text>`;
       case 'surprise':
-        return `<ellipse cx="50" cy="57" rx="3.6" ry="4.4" fill="${ink}"/>`;
+        return `<ellipse cx="50" cy="54" rx="3" ry="3.6" fill="${ink}"/>`;
       default:
-        return `<path d="M44 55 q6 6 12 0" stroke="${ink}" stroke-width="3.4" fill="none" stroke-linecap="round"/>`;
+        return `<path d="M45 53 q5 5 10 0" stroke="${ink}" stroke-width="3" fill="none" stroke-linecap="round"/>`;
     }
   }
   function avatarSVG(c, size) {
@@ -108,10 +108,10 @@
     const exp = c.exp || 'smile';
     return `<svg viewBox="0 0 100 100" width="${size || 44}" height="${size || 44}" aria-hidden="true">
       <ellipse cx="50" cy="89" rx="26" ry="5.5" fill="#000" opacity="0.10"/>
-      <text x="50" y="52" text-anchor="middle" dominant-baseline="central" font-size="78" font-weight="700"
+      <text x="50" y="52" text-anchor="middle" dominant-baseline="central" font-size="80" font-weight="700"
         fill="${color}" stroke="${dark}" stroke-width="4.5" paint-order="stroke" stroke-linejoin="round"
         font-family="Galmuri11, 'Apple SD Gothic Neo', sans-serif">${letter}</text>
-      <ellipse cx="50" cy="49" rx="25.5" ry="20" fill="#ffffff" opacity="0.94"/>
+      <ellipse cx="50" cy="47" rx="20" ry="15" fill="#ffffff" opacity="0.95"/>
       ${eyesFor(exp)}${mouthFor(exp)}
     </svg>`;
   }
