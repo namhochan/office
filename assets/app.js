@@ -467,17 +467,30 @@
   }
   function subscribeFbUsers() {
     if (fb.esUsers) fb.esUsers.close();
+    /* Firebase 스트림은 전체 스냅샷(path '/')과 한 사람 단위 갱신(path '/<id>')을 모두 put 으로 보낸다.
+       한 사람 갱신을 전체 목록으로 착각하면 접속자 목록이 지워지므로 path 별로 나눠 처리한다. */
     fb.esUsers = fbListen(fbBase() + '/users.json', function (path, data) {
-      const next = new Map();
-      if (data && typeof data === 'object') {
-        Object.keys(data).forEach(function (id) {
-          if (id === clientId) return;
-          const p = data[id];
-          if (p && p.at) next.set(id, p);
-        });
-      }
-      roster.clear();
-      next.forEach(function (v, k) { roster.set(k, v); touchRoster(v); });
+      const seg = String(path || '/').split('/').filter(Boolean);
+      if (seg.length === 0) {
+        const next = new Map();
+        if (data && typeof data === 'object') {
+          Object.keys(data).forEach(function (id) {
+            if (id === clientId) return;
+            const p = data[id];
+            if (p && p.at) next.set(id, p);
+          });
+        }
+        roster.clear();
+        next.forEach(function (v, k) { roster.set(k, v); touchRoster(v); });
+      } else if (seg.length === 1) {
+        const id = seg[0];
+        if (id === clientId) return;
+        if (!data) { roster.delete(id); }
+        else if (data.at) {
+          const prev = roster.get(id);
+          if (!prev || (data.at || 0) >= (prev.at || 0)) { roster.set(id, data); touchRoster(data); }
+        }
+      } else return;
       renderChars(); renderPeople(); renderStatusLine();
     });
   }
