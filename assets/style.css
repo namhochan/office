@@ -222,7 +222,7 @@ input[type="text"]:focus, select:focus { border-color: var(--brand-2); backgroun
 .legend p { margin: 0; font-size: 11.5px; color: var(--ink-2); line-height: 1.6; }
 
 /* ── 회의실 ───────────────────────────────── */
-.meeting-grid { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: start; }
+.meeting-grid { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: stretch; }
 .chat-card { border-radius: 0 18px 18px 18px; display: flex; flex-direction: column; height: min(72vh, 680px); overflow: hidden; }
 .chat-head { padding: 12px 14px 8px; border-bottom: 2px dashed var(--line); }
 .chat-log { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; scroll-behavior: smooth; background: linear-gradient(#fffefb, #fffdf7); }
