@@ -21,6 +21,7 @@
 <div class="row">
   <input id="room" placeholder="room code" style="width:220px">
   <button id="go">구독 / 연결</button>
+  <button id="sync">동기화 요청 (sync)</button>
   <button id="clear">지우기</button>
   <span id="st">-</span>
 </div>
@@ -39,6 +40,12 @@
     log.appendChild(d);
   }
   document.getElementById('clear').onclick = function () { log.innerHTML = ''; };
+  document.getElementById('sync').onclick = function () {
+    var room = (document.getElementById('room').value || '').trim();
+    if (!client) { add('e', '먼저 구독/연결하세요'); return; }
+    client.publish('pickle-office/v1/' + room + '/sync', JSON.stringify({ from: 'probe', at: Date.now() }), { retain: false });
+    add('r', 'PUBLISH sync → ' + 'pickle-office/v1/' + room + '/sync');
+  };
   document.getElementById('go').onclick = function () {
     var room = (document.getElementById('room').value || '').trim();
     if (client) { try { client.end(true); } catch (e) {} }
