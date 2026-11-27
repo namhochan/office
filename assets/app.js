@@ -1038,6 +1038,14 @@
     return String((parts || []).map(function (p) { return p.text || ''; }).join('')).trim();
   }
 
+  function aiErrText(err) {
+    const m = (err && err.message) ? String(err.message) : '알 수 없는 오류';
+    if (/failed to fetch|networkerror|load failed/i.test(m)) {
+      return '네트워크에서 API에 닿지 못했습니다(CORS·프록시 차단). 브라우저 확장이나 회사망을 확인해 주세요';
+    }
+    return clipText(m, 140);
+  }
+
   function aiCall(system, userText) {
     return (aiCfg.provider === 'gemini') ? callGemini(system, userText) : callOpenAI(system, userText);
   }
@@ -1071,7 +1079,7 @@
       if (!out) throw new Error('빈 응답');
       postAiMessage(out, trigger);
     } catch (err) {
-      toast('🤖 AI 호출 실패: ' + clipText(err && err.message ? err.message : '알 수 없는 오류', 90), 6000);
+      toast('🤖 AI 호출 실패: ' + aiErrText(err), 7000);
     } finally {
       aiBusy = false;
       publishAiPresence(); renderPeople();
@@ -1372,7 +1380,7 @@
       const t = await aiCall(aiSystemPrompt(), '연결 확인입니다. "연결됐습니다"라고만 답해 주세요.');
       out.textContent = '✅ 연결됨 — ' + (clipText(t, 80) || '(응답 비어 있음)');
     } catch (err) {
-      out.textContent = '⚠️ ' + clipText(err && err.message ? err.message : '연결 실패', 160);
+      out.textContent = '⚠️ ' + aiErrText(err);
     } finally {
       aiCfg = backup;   // 테스트는 저장하지 않는다
     }
