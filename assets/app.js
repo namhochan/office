@@ -921,7 +921,9 @@
     return s.slice(0, 500);
   }
   function linkHost(u) {
-    try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return '링크'; }
+    // 입력한 도메인을 그대로 보여 준다 (한글 주소가 punycode 로 바뀌지 않도록)
+    const host = String(u || '').replace(/^https?:\/\//i, '').split(/[/?#]/)[0].replace(/^www\./i, '');
+    return host || '링크';
   }
   function renderWork() {
     const cols = { todo: [], doing: [], done: [] };
