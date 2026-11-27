@@ -109,9 +109,9 @@
     return `<svg viewBox="0 0 100 100" width="${size || 44}" height="${size || 44}" aria-hidden="true">
       <ellipse cx="50" cy="89" rx="26" ry="5.5" fill="#000" opacity="0.10"/>
       <text x="50" y="52" text-anchor="middle" dominant-baseline="central" font-size="84" font-weight="700"
-        fill="${color}" stroke="${dark}" stroke-width="4.5" paint-order="stroke" stroke-linejoin="round"
+        fill="${color}" stroke="${dark}" stroke-width="6" paint-order="stroke" stroke-linejoin="round"
         font-family="Galmuri11, 'Apple SD Gothic Neo', sans-serif">${letter}</text>
-      <ellipse cx="50" cy="51" rx="17.5" ry="13" fill="#ffffff" opacity="0.96"/>
+      <ellipse cx="50" cy="51" rx="18" ry="13.5" fill="#ffffff" opacity="0.34"/>
       ${eyesFor(exp)}${mouthFor(exp)}
     </svg>`;
   }
