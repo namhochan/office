@@ -719,11 +719,14 @@
       const baseLabel = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area || areaOf(p.x, p.y)] || '대기 중');
       const label = p.off ? ('자리비움 · ' + agoStr(p.at)) : baseLabel;
       const bub = $('.bubble', el);
+      // 자리비운 피클은 이름표에만 시간을 붙이고 말풍선은 숨겨 지도가 겹쳐 보이지 않게 한다
+      bub.hidden = !!p.off;
+      const tag = p.off ? ((p.name || '피클') + ' · ' + agoStr(p.at)) : (p.name || '피클');
       if (bub.textContent !== label) bub.textContent = label;
       bub.title = label;
       const bossNow = isBoss(p.name);
       const aiNow = !!p.ai;
-      $('.nametag', el).innerHTML = aiMark(p) + crownHTML(p.name) + esc(p.name || '피클');
+      $('.nametag', el).innerHTML = aiMark(p) + crownHTML(p.name) + esc(tag);
       const crownEl = $('.crown', el);
       if (crownEl) crownEl.hidden = !bossNow;
       el.classList.toggle('boss', bossNow);
