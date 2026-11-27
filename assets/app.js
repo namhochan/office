@@ -546,18 +546,17 @@
     const ul = $('#peopleList');
     if (!ul) return;
     const list = liveMembers();
-    if (list.length <= 1) {
-      ul.innerHTML = '<li><span class="who"><b>아직 나 혼자예요</b><small>초대 링크를 보내면 다른 피클이 들어옵니다</small></span></li>';
-    } else {
-      ul.innerHTML = list.map(function (p) {
-        const mine = p.id === clientId;
-        const st = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area] || '대기 중');
-        return '<li class="' + (mine ? 'me' : '') + '">' +
-          '<span class="ava">' + avatarSVG(p, 30) + '</span>' +
-          '<span class="who"><b>' + esc(p.name || '피클') + (mine ? ' (나)' : '') + '</b><small>' + esc(st) + '</small></span>' +
-          '</li>';
-      }).join('');
-    }
+    ul.innerHTML = list.map(function (p) {
+      const mine = p.id === clientId;
+      const st = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area] || '대기 중');
+      return '<li class="' + (mine ? 'me' : '') + '">' +
+        '<span class="ava">' + avatarSVG(p, 30) + '</span>' +
+        '<span class="who"><b>' + esc(p.name || '피클') + (mine ? ' (나)' : '') + '</b><small>' + esc(st) + '</small></span>' +
+        '</li>';
+    }).join('') +
+      (list.length <= 1
+        ? '<li><span class="who"><b>아직 나 혼자예요</b><small>🔗 초대 링크를 보내면 다른 피클이 들어옵니다</small></span></li>'
+        : '');
     $('#onlineCount').textContent = String(list.length);
     renderStatusLine();
     renderAssigneeOptions();

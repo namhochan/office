@@ -159,7 +159,8 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 clamp(12px, 3vw, 28px) 40px
 .chars { position: absolute; inset: 0; pointer-events: none; }
 
 .ch {
-  position: absolute; width: 62px; height: 62px; margin: -31px 0 0 -31px;
+  position: absolute; width: clamp(46px, 7.4%, 88px); aspect-ratio: 1 / 1;
+  margin-left: calc(clamp(46px, 7.4%, 88px) / -2); margin-top: calc(clamp(46px, 7.4%, 88px) / -2);
   transform: translate3d(0,0,0);
   transition: left .9s cubic-bezier(.33,.02,.2,1), top .9s cubic-bezier(.33,.02,.2,1);
   pointer-events: auto; cursor: pointer;
@@ -361,8 +362,7 @@ input[type="text"]:focus, select:focus { border-color: var(--brand-2); backgroun
   .tab { flex: 1; justify-content: center; padding: 8px 6px; font-size: 12.5px; }
   .map-card { padding: 10px; }
   .map-head .hint { display: none; }
-  .ch { width: 46px; height: 46px; margin: -23px 0 0 -23px; }
-  .ch .bubble { font-size: 9.5px; padding: 2px 6px; max-width: 110px; border-width: 2px; }
+  .ch .bubble { font-size: clamp(8.5px, 1.6vw, 10px); padding: 2px 6px; max-width: 110px; border-width: 2px; }
   .ch .nametag { font-size: 9px; }
   .board { grid-template-columns: 1fr; }
   .column { min-height: 90px; }
