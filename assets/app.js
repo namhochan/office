@@ -846,9 +846,7 @@
 
   function paintBadge() {
     const b = $('#chatBadge');
-    document.title = unread > 0
-      ? '(' + unread + ') ' + (unreadMention > 0 ? '@' : '') + '피클 합동 비서실'
-      : '피클 합동 비서실';
+    document.title = unread > 0 ? ('(' + unread + ') 피클 합동 비서실') : '피클 합동 비서실';
     if (!b) return;
     if (unread <= 0) {
       b.hidden = true; b.textContent = '0';
