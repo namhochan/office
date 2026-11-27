@@ -188,7 +188,7 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 clamp(12px, 3vw, 28px) 40px
 }
 
 /* ── 사이드 패널 ───────────────────────────── */
-.side-card { padding: 14px; display: grid; gap: 14px; }
+.side-card { padding: 14px; display: grid; gap: 14px; align-content: start; }
 .people { display: grid; gap: 7px; }
 .people li {
   display: flex; align-items: center; gap: 9px; padding: 6px 8px;
@@ -245,8 +245,9 @@ input[type="text"]:focus, select:focus { border-color: var(--brand-2); backgroun
 .chat-input { display: flex; gap: 8px; padding: 10px; border-top: 3px solid var(--line); background: #fff; }
 .chat-input input { flex: 1; }
 
-.pin-card { border-radius: 0 18px 18px 18px; padding: 14px; display: grid; gap: 10px; }
-.pin-form { display: flex; gap: 6px; }
+.pin-card { border-radius: 0 18px 18px 18px; padding: 14px; display: grid; gap: 10px; align-content: start; }
+.pin-form { display: flex; gap: 6px; align-items: stretch; }
+.pin-form input { flex: 1; min-height: 40px; }
 .pin-list { display: grid; gap: 8px; }
 .pin-list li {
   display: flex; gap: 8px; align-items: flex-start;
