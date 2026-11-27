@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261128e">
+<link rel="stylesheet" href="assets/style.css?v=20261128f">
 </head>
 <body>
 
@@ -20,6 +20,9 @@
     </div>
   </div>
   <div class="topbar-right">
+    <div class="boss-badge" id="bossBadge" title="이 비서실의 대표">
+      <span class="crown-ico" aria-hidden="true">👑</span><span>대표: 남이사</span>
+    </div>
     <button class="roomchip" id="btnRoom" title="방 코드 복사">
       <span class="hash">#</span><span id="roomCode">…</span>
     </button>
@@ -190,6 +193,11 @@
           <p class="hint" id="presenceLine">접속한 피클끼리 실시간 대화</p>
         </div>
         <div class="chat-log" id="chatLog" aria-live="polite"></div>
+        <div class="reply-bar" id="replyBar" hidden>
+          <span class="rb-ico" aria-hidden="true">↩️</span>
+          <span class="rb-body"><b id="replyWho">상대 님의 글</b><span class="rb-txt" id="replyWhat"></span></span>
+          <button type="button" class="rb-x" id="replyCancel" aria-label="답글 취소">✕</button>
+        </div>
         <form class="chat-input" id="chatForm">
           <input id="chatInput" type="text" maxlength="300" placeholder="메시지를 입력하고 Enter" autocomplete="off">
           <button class="btn btn-primary" type="submit">보내기</button>
@@ -202,7 +210,8 @@
           <button class="btn btn-primary" type="submit">고정</button>
         </form>
         <ul class="pin-list" id="pinList"></ul>
-        <p class="hint small">고정한 항목은 이 방의 모든 피클 화면에 계속 표시되고, 새 안건이 올라오면 다른 탭에서도 알림으로 알려 줍니다.</p>
+        <p class="hint small">고정한 항목은 이 방의 모든 피클 화면에 계속 표시되고, 새 안건이 올라오면 다른 탭에서도 알림으로 알려 줍니다.
+          대화에서 <b>↩️ 토론/답글</b>과 <b>👍 동의 · 🤔 고민 · 💡 제안</b>으로 바로 이어서 토론할 수 있습니다.</p>
       </aside>
     </div>
   </section>
@@ -317,7 +326,7 @@ GET  같은 경로에 EventSource(text/event-stream)로 구독</pre>
 <div class="toast" id="toast" hidden></div>
 
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/avatar.js?v=20261128e"></script>
-<script src="assets/app.js?v=20261128e"></script>
+<script src="assets/avatar.js?v=20261128f"></script>
+<script src="assets/app.js?v=20261128f"></script>
 </body>
 </html>

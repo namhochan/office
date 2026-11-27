@@ -93,6 +93,15 @@ ul { list-style: none; margin: 0; padding: 0; }
 
 .topbtns { display: flex; gap: 8px; flex-wrap: wrap; }
 
+.boss-badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 700;
+  color: #7a5200; background: linear-gradient(#fff6d8, #ffe9a8);
+  border: 2.5px solid #f0cf72; box-shadow: 0 2px 0 rgba(214, 172, 60, .45);
+  white-space: nowrap;
+}
+.boss-badge .crown-ico { font-size: 13px; line-height: 1; }
+
 /* ── 버튼 ─────────────────────────────────── */
 .btn {
   border: 3px solid var(--line); background: #fff; color: var(--ink);
@@ -192,6 +201,23 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 clamp(12px, 3vw, 28px) 40px
   padding: 1px 7px; border-radius: 999px; white-space: nowrap;
 }
 
+/* 👑 대표 왕관 */
+.ch .crown {
+  position: absolute; left: 50%; top: 2%; transform: translateX(-50%) rotate(-8deg);
+  font-size: clamp(12px, 1.5vw, 18px); line-height: 1; pointer-events: none; z-index: 7;
+  filter: drop-shadow(0 1px 1px rgba(120, 90, 20, .35));
+  animation: crownbob 2.6s ease-in-out infinite;
+}
+.ch .crown[hidden] { display: none; }
+@keyframes crownbob { 0%, 100% { transform: translateX(-50%) rotate(-8deg) translateY(0) } 50% { transform: translateX(-50%) rotate(-4deg) translateY(-2px) } }
+.crown-mini { font-size: .95em; margin-right: 2px; }
+.role-pill {
+  display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 999px;
+  font-size: 9.5px; font-weight: 700; color: #7a5200;
+  background: linear-gradient(#fff6d8, #ffe9a8); border: 1px solid #f0cf72;
+  vertical-align: 1px;
+}
+
 /* 오프라인(최근 다녀간) 피클 */
 .ch.off { opacity: .6; }
 .ch.off svg { filter: grayscale(.75); }
@@ -282,6 +308,62 @@ input[type="text"]:focus, select:focus { border-color: var(--brand-2); backgroun
   box-shadow: 0 2px 0 rgba(201,185,155,.22);
 }
 .msg.mine .text { background: var(--brand); color: #fff; border-color: #6a49f0; border-radius: 14px 14px 4px 14px; box-shadow: 0 2px 0 #5433cc; }
+.msg.boss .meta b { color: #b8811b; }
+.msg.is-target .text { outline: 2.5px dashed var(--brand-2); outline-offset: 2px; }
+.msg.flash .text { animation: flashmsg 1.4s ease; }
+@keyframes flashmsg {
+  0% { box-shadow: 0 0 0 0 rgba(124, 92, 255, .55) }
+  60% { box-shadow: 0 0 0 8px rgba(124, 92, 255, 0) }
+  100% { box-shadow: 0 2px 0 rgba(201,185,155,.22) }
+}
+
+.msg .quote {
+  display: flex; align-items: baseline; gap: 5px; max-width: 100%;
+  border: none; border-left: 4px solid var(--brand-2); background: #f6f2ff;
+  border-radius: 6px 10px 10px 6px; padding: 4px 8px; margin: 0 0 4px;
+  font-size: 11.5px; color: var(--ink-2); text-align: left; cursor: pointer;
+  overflow: hidden;
+}
+.msg .quote:hover { background: #efe8ff; }
+.msg .quote b { color: var(--brand); flex: none; }
+.msg .quote .q-mark { flex: none; }
+.msg .quote .q-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.msg.mine .quote { background: #f2ecff; border-left-color: var(--brand); }
+
+.msg-tools { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.msg.mine .msg-tools { justify-content: flex-end; }
+.rx {
+  display: inline-flex; align-items: center; gap: 3px;
+  border: 2px solid var(--line); background: #fffdf8; color: var(--ink-2);
+  border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 700; line-height: 1.6;
+  transition: border-color .12s, background .12s, color .12s;
+}
+.rx:hover { border-color: var(--brand-2); color: var(--brand); background: #fff; }
+.rx .rx-e { font-size: 11.5px; line-height: 1; }
+.rx .rx-n {
+  background: #efeaf7; color: var(--brand); border-radius: 999px;
+  padding: 0 5px; font-size: 10px; margin-left: 1px;
+}
+.rx.on { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+.rx.on .rx-n { background: var(--brand); color: #fff; }
+.rx.reply-btn { border-style: dashed; }
+.rx.reply-btn:hover { border-style: solid; }
+
+.reply-bar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 12px; background: #f7f3ff; border-top: 2px dashed var(--brand-2);
+  font-size: 11.5px; color: var(--ink-2);
+}
+.reply-bar[hidden] { display: none; }
+.reply-bar .rb-ico { flex: none; }
+.reply-bar .rb-body { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 6px; }
+.reply-bar .rb-body b { flex: none; color: var(--brand); }
+.reply-bar .rb-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.reply-bar .rb-x {
+  flex: none; border: none; background: transparent; color: #9b8db1; font-size: 13px; line-height: 1;
+  padding: 2px 4px;
+}
+.reply-bar .rb-x:hover { color: var(--bad); }
 .msg.sys { align-self: center; max-width: 100%; }
 .msg.sys .text { background: #f7f2e7; border-style: dashed; color: var(--ink-2); font-size: 11.5px; border-radius: 999px; padding: 3px 12px; box-shadow: none; }
 .chat-empty, .empty { text-align: center; color: var(--ink-2); font-size: 12.5px; padding: 22px 8px; }
@@ -439,6 +521,11 @@ input[type="text"]:focus, select:focus { border-color: var(--brand-2); backgroun
   margin: 2px 0 0; font-size: 12px; color: var(--ink-2); word-break: break-word;
   overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
 }
+.notif .n-go {
+  margin-top: 5px; border: 2px solid var(--brand-2); background: #fff; color: var(--brand);
+  border-radius: 999px; padding: 1px 10px; font-size: 11px; font-weight: 700;
+}
+.notif .n-go:hover { background: var(--brand); color: #fff; border-color: var(--brand); }
 .notif .n-x {
   border: none; background: transparent; color: #b9a37a; font-size: 13px;
   line-height: 1; padding: 0 2px; align-self: flex-start;
@@ -480,5 +567,9 @@ input[type="text"]:focus, select:focus { border-color: var(--brand-2); backgroun
   .pick.style-pick { width: 52px; }
   .pick.style-pick .mini { width: 28px; height: 28px; }
   .notif-stack { right: 10px; width: min(320px, calc(100vw - 20px)); }
+  .boss-badge { font-size: 11px; padding: 3px 9px; }
+  .rx { font-size: 10px; padding: 1px 6px; }
+  .rx .rx-l { font-size: 9.5px; }
+  .rx .rx-e { font-size: 11.5px; }
   .notif .n-body p { -webkit-line-clamp: 2; }
 }
