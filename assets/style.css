@@ -494,6 +494,8 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus, textarea:f
 #aiTestOut { background: #fbf8f1; border: 2px dashed var(--line); border-radius: 10px; padding: 7px 10px; }
 .db-state { background: #faf6ec; border: 2px dashed var(--line); border-radius: 12px; padding: 10px 12px; }
 .db-state p { margin: 0 0 4px; font-size: 12.5px; }
+.db-switch { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.db-switch .btn { font-size: 11.5px; padding: 6px 10px; }
 .proto { background: #fbf8f1; border: 2px dashed var(--line); border-radius: 12px; padding: 10px 12px; }
 .proto h3 { font-size: 12.5px; margin: 0 0 4px; }
 .proto h3 + h3, .proto pre + h3 { margin-top: 10px; }

@@ -1,7 +1,7 @@
 /* ══════════════════════════════════════════════════════════════
    피클 합동 비서실 — 실시간 공동 오피스
-   · 실시간 동기화: MQTT over WSS (EMQX 공용 → HiveMQ 폴백, retain)
-   · 선택: 사용자 본인 Firebase Realtime Database (REST + SSE)
+   · 실시간 동기화(기본): Firebase Realtime Database — 별도 설정 없이 자동 연결 (REST + SSE)
+   · 선택: MQTT 공용 브로커 over WSS (EMQX → HiveMQ 폴백, retain) 또는 내 Firebase DB
    · 백업: localStorage
    ══════════════════════════════════════════════════════════════ */
 (function () {
@@ -30,6 +30,11 @@
     { label: 'EMQX', url: 'wss://broker.emqx.io:8084/mqtt' },
     { label: 'HiveMQ', url: 'wss://broker.hivemq.com:8884/mqtt' }
   ];
+  /* 기본 실시간 DB — 따로 설정하지 않아도 이 무료 Firebase DB에 바로 붙는다.
+     MQTT 를 명시적으로 고른 경우(pjo_mode='mqtt')에만 공용 브로커를 쓴다. */
+  const DEFAULT_FB_URL = 'https://pickle-office-db-default-rtdb.asia-southeast1.firebasedatabase.app';
+  const MODE_KEY = 'pjo_mode';              // 'firebase' | 'mqtt' (없으면 기본 Firebase)
+  const FB_URL_KEY = 'pjo_fb';              // 사용자가 직접 넣은 Firebase URL (선택)
   const BOSS_NAME = '남이사';          // 👑 대표로 고정 표시할 이름
   const REACTS = [
     { k: '👍', label: '동의' }, { k: '🤔', label: '고민' }, { k: '💡', label: '제안' }
@@ -388,8 +393,19 @@
     }
   }
 
-  /* ───────────── 실시간 계층: Firebase (선택) ───────────── */
-  const fb = { url: (store('pjo_fb') || '').trim(), esState: null, esUsers: null, pushTimer: null, online: false };
+  /* ───────────── 실시간 계층: Firebase (기본) ───────────── */
+  function storedMode() {
+    const m = String(store(MODE_KEY) || '').trim().toLowerCase();
+    return (m === 'firebase' || m === 'mqtt') ? m : '';
+  }
+  function customFbUrl() { return (store(FB_URL_KEY) || '').trim().replace(/\/+$/, ''); }
+  /* 우선순위: MQTT 선택 → 공용 브로커 / 내 Firebase URL → 그 DB / 아무 설정 없음 → 기본 Firebase */
+  const fb = {
+    url: storedMode() === 'mqtt' ? '' : (customFbUrl() || DEFAULT_FB_URL),
+    isDefault: false,
+    esState: null, esUsers: null, pushTimer: null, online: false
+  };
+  fb.isDefault = !!fb.url && fb.url === DEFAULT_FB_URL;    // 기본 DB로 붙는 중인지
 
   function fbBase() { return fb.url.replace(/\/+$/, '') + '/pickleOffice/' + ROOM; }
   function startFirebase() {
@@ -1600,11 +1616,17 @@
 
     /* DB 설정 */
     $('#btnDb').addEventListener('click', function () {
-      $('#dbCurrent').textContent = net.mode === 'firebase' ? 'Firebase Realtime Database' : 'MQTT 공용 브로커 (' + (net.broker || 'EMQX') + ')';
-      $('#fbInput').value = fb.url || '';
-      $('#dbDetail').textContent = net.mode === 'firebase'
-        ? '지금은 붙여넣은 Firebase DB로 동기화 중입니다. 아래에서 URL을 바꾸거나 MQTT로 되돌릴 수 있습니다.'
-        : '별도 가입 없이 즉시 동기화되는 공용 WebSocket 브로커(EMQX → HiveMQ 폴백, retain 유지)를 씁니다. 상태는 각자 브라우저(localStorage)에도 백업됩니다.';
+      const usingFb = net.mode === 'firebase';
+      $('#dbCurrent').textContent = usingFb
+        ? ('Firebase Realtime Database' + (fb.isDefault ? ' (기본 · 자동 연결)' : ''))
+        : 'MQTT 공용 브로커 (' + (net.broker || 'EMQX') + ')';
+      $('#fbInput').value = usingFb && !fb.isDefault ? fb.url : '';
+      $('#dbDetail').textContent = usingFb
+        ? (fb.isDefault
+          ? '설정 없이도 이 무료 Firebase DB에 자동으로 붙습니다. 아래에 다른 Firebase URL을 넣으면 그 DB로 바꿀 수 있습니다.'
+          : '직접 넣은 Firebase DB로 동기화 중입니다. 아래에서 바꾸거나 기본 Firebase로 되돌릴 수 있습니다.')
+        : 'MQTT 공용 브로커로 바꾼 상태입니다. 기본 Firebase로 돌아가려면 아래 「기본 Firebase로」를 누르세요.';
+      $('#btnFbDefault').hidden = usingFb && fb.isDefault;
       $('#dbModal').hidden = false;
     });
     $('#btnDbClose').addEventListener('click', function () { $('#dbModal').hidden = true; });
@@ -1626,14 +1648,26 @@
     });
     $('#btnFbSave').addEventListener('click', function () {
       const v = ($('#fbInput').value || '').trim().replace(/\/+$/, '');
+      if (!v) {     // 비워 두면 기본 Firebase
+        unstore(FB_URL_KEY); store(MODE_KEY, 'firebase');
+        toast('기본 Firebase로 연결합니다…'); setTimeout(function () { location.reload(); }, 500);
+        return;
+      }
       if (!/^https:\/\/[^\s]+\.firebaseio\.com$/i.test(v) && !/^https:\/\/[^\s]+\.firebasedatabase\.app$/i.test(v)) {
         toast('Firebase Realtime Database URL 형식을 확인해 주세요');
         return;
       }
-      store('pjo_fb', v); toast('Firebase로 전환합니다…'); setTimeout(function () { location.reload(); }, 500);
+      store(FB_URL_KEY, v); store(MODE_KEY, 'firebase');
+      toast(v === DEFAULT_FB_URL ? '기본 Firebase로 연결합니다…' : 'Firebase로 전환합니다…');
+      setTimeout(function () { location.reload(); }, 500);
+    });
+    $('#btnFbDefault').addEventListener('click', function () {
+      unstore(FB_URL_KEY); store(MODE_KEY, 'firebase');
+      toast('기본 Firebase로 되돌립니다…'); setTimeout(function () { location.reload(); }, 500);
     });
     $('#btnFbOff').addEventListener('click', function () {
-      unstore('pjo_fb'); toast('MQTT 공용 브로커로 되돌립니다…'); setTimeout(function () { location.reload(); }, 500);
+      store(MODE_KEY, 'mqtt'); unstore(FB_URL_KEY);
+      toast('MQTT 공용 브로커로 전환합니다…'); setTimeout(function () { location.reload(); }, 500);
     });
 
     document.addEventListener('keydown', function (e) {
@@ -1678,6 +1712,7 @@
 
   /* ───────────── 시작 ───────────── */
   function boot() {
+    net.mode = fb.url ? 'firebase' : 'mqtt';
     $('#roomCode').textContent = ROOM;
     $('#statusInput').value = me ? (me.status || '') : '';
     baselineNotices();

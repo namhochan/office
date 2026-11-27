@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261128j">
+<link rel="stylesheet" href="assets/style.css?v=20261128k">
 </head>
 <body>
 
@@ -342,14 +342,18 @@
   <div class="sheet">
     <h2>⚙️ 실시간 DB 설정</h2>
     <div class="db-state">
-      <p>현재 연결: <b id="dbCurrent">MQTT 공용 브로커</b></p>
-      <p class="hint small" id="dbDetail">별도 가입 없이 바로 동기화되는 공용 WebSocket 브로커를 씁니다. 상태는 각자 브라우저(localStorage)에도 백업됩니다.</p>
+      <p>현재 연결: <b id="dbCurrent">Firebase Realtime Database (기본 · 자동 연결)</b></p>
+      <p class="hint small" id="dbDetail">설정 없이도 무료 Firebase DB에 자동으로 붙습니다.</p>
+      <div class="db-switch">
+        <button class="btn btn-ghost" id="btnFbDefault" hidden>기본 Firebase로</button>
+        <button class="btn btn-ghost" id="btnFbOff">MQTT 공용 브로커로 전환</button>
+      </div>
     </div>
 
     <div class="field">
-      <label for="fbInput">내 Firebase Realtime Database URL (선택)</label>
-      <input id="fbInput" type="text" placeholder="https://내프로젝트-default-rtdb.firebaseio.com" autocomplete="off">
-      <p class="hint small">Firebase 콘솔 → Realtime Database → 데이터 탭의 URL을 붙여넣으면 이 방이 그 DB로 바뀝니다.
+      <label for="fbInput">다른 Firebase Realtime Database URL (선택)</label>
+      <input id="fbInput" type="text" placeholder="https://pickle-office-db-default-rtdb.asia-southeast1.firebasedatabase.app" autocomplete="off">
+      <p class="hint small">비워 두면 위 기본 Firebase DB를 씁니다. 내 Firebase를 쓰려면 Firebase 콘솔 → Realtime Database → 데이터 탭의 URL을 붙여넣으세요.
         읽기/쓰기 규칙이 열려 있어야 동작합니다(예: 테스트 모드).</p>
     </div>
 
@@ -371,8 +375,7 @@ GET  같은 경로에 EventSource(text/event-stream)로 구독</pre>
     </div>
 
     <div class="modal-actions">
-      <button class="btn btn-ghost" id="btnFbOff">MQTT로 되돌리기</button>
-      <button class="btn" id="btnDbClose">닫기</button>
+      <button class="btn btn-ghost" id="btnDbClose">닫기</button>
       <button class="btn btn-primary" id="btnFbSave">Firebase로 연결</button>
     </div>
   </div>
@@ -382,7 +385,7 @@ GET  같은 경로에 EventSource(text/event-stream)로 구독</pre>
 <div class="toast" id="toast" hidden></div>
 
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/avatar.js?v=20261128j"></script>
-<script src="assets/app.js?v=20261128j"></script>
+<script src="assets/avatar.js?v=20261128k"></script>
+<script src="assets/app.js?v=20261128k"></script>
 </body>
 </html>
