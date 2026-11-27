@@ -226,6 +226,7 @@ input[type="text"]:focus, select:focus { border-color: var(--brand-2); backgroun
 .chat-card { border-radius: 0 18px 18px 18px; display: flex; flex-direction: column; height: min(72vh, 680px); overflow: hidden; }
 .chat-head { padding: 12px 14px 8px; border-bottom: 2px dashed var(--line); }
 .chat-log { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; scroll-behavior: smooth; background: linear-gradient(#fffefb, #fffdf7); }
+.chat-log > :first-child { margin-top: auto; }
 .msg { display: flex; gap: 8px; align-items: flex-end; max-width: 86%; }
 .msg.mine { align-self: flex-end; flex-direction: row-reverse; }
 .msg .ava { width: 34px; height: 34px; flex: none; }
@@ -269,7 +270,7 @@ input[type="text"]:focus, select:focus { border-color: var(--brand-2); backgroun
 .task-form input { flex: 1; min-width: 180px; }
 .task-form select { width: auto; min-width: 110px; }
 .board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; align-items: start; }
-.column { background: #fffdf7; border: 3px dashed var(--line); border-radius: 16px; padding: 10px; min-height: 180px; }
+.column { background: #fffdf7; border: 3px dashed var(--line); border-radius: 16px; padding: 10px; min-height: 320px; }
 .column[dragover] { border-color: var(--brand-2); background: #faf7ff; }
 .column h3 { display: flex; align-items: center; gap: 7px; font-size: 13.5px; margin-bottom: 9px; }
 .pill { border-radius: 999px; padding: 2px 10px; font-size: 12px; }
