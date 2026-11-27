@@ -34,6 +34,12 @@
   const REACTS = [
     { k: '👍', label: '동의' }, { k: '🤔', label: '고민' }, { k: '💡', label: '제안' }
   ];
+  const AI_LS = 'pjo_ai';                 // AI 설정(키 포함)은 이 브라우저에만 저장
+  const AI_DEFAULT_NAME = '자비스';
+  const AI_COLOR = '#31B0E8';
+  const AI_STYLE = 'headset';
+  const AI_ROLE_DEFAULT = '너는 "피클 합동 비서실"의 AI 비서다. 회의실 대화와 고정 안건을 읽고 한국어로 짧고 실무적으로 답한다. 필요하면 다음에 할 일을 2~3개로 제안한다.';
+  const AI_MODELS = { openai: 'gpt-4o-mini', gemini: 'gemini-2.5-flash' };
   const PRESENCE_TTL = 24000;
   const CHAT_MAX = 200;
   const ROSTER_MAX = 60;      // 최근 다녀간 피클 보관 수
@@ -49,6 +55,8 @@
   const isBoss = (name) => String(name == null ? '' : name).replace(/\s+/g, '').indexOf(BOSS_NAME) >= 0;
   const crownHTML = (name) => (isBoss(name) ? '<span class="crown-mini" aria-label="대표">👑</span>' : '');
   const rolePill = (name) => (isBoss(name) ? '<span class="role-pill">대표</span>' : '');
+  const aiMark = (x) => (x && x.ai ? '<span class="ai-mini" aria-label="AI">🤖</span>' : '');
+  const aiPill = (x) => (x && x.ai ? '<span class="role-pill ai">AI</span>' : '');
   const clipText = (t, n) => {
     const s1 = String(t == null ? '' : t).replace(/\s+/g, ' ').trim();
     return s1.length > n ? s1.slice(0, n - 1) + '…' : s1;
@@ -90,6 +98,49 @@
   function validColor(c) {
     const v = String(c || '');
     return /^#[0-9a-f]{3,8}$/i.test(v) ? v : '#7C5CFF';
+  }
+
+  /* ───────────── AI 비서 설정 (localStorage 전용) ───────────── */
+  function loadAi() {
+    try {
+      const raw = store(AI_LS);
+      if (!raw) return null;
+      const c = JSON.parse(raw);
+      if (!c || typeof c !== 'object') return null;
+      return {
+        on: !!c.on,
+        provider: c.provider === 'gemini' ? 'gemini' : 'openai',
+        model: String(c.model || '').slice(0, 60),
+        name: String(c.name || AI_DEFAULT_NAME).slice(0, 12) || AI_DEFAULT_NAME,
+        role: String(c.role || AI_ROLE_DEFAULT).slice(0, 400),
+        key: String(c.key || '')
+      };
+    } catch (e) { return null; }
+  }
+  let aiCfg = loadAi();
+  let aiBusy = false;
+  let aiHadPresence = false;
+
+  function aiOn() { return !!(aiCfg && aiCfg.on && aiCfg.key); }
+  function aiName() { return (aiCfg && aiCfg.name) || AI_DEFAULT_NAME; }
+  function aiId() {
+    const s = aiName();
+    let h = 7;
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return 'ai_' + (h >>> 0).toString(36);
+  }
+  function saveAi(c) {
+    aiCfg = c;
+    try { store(AI_LS, JSON.stringify(c)); } catch (e) { /* */ }
+  }
+  function mentionsAI(text) {
+    if (!aiOn()) return false;
+    const hay = String(text || '').toLowerCase();
+    const name = aiName().toLowerCase();
+    if (!hay || !name) return false;
+    let i = hay.indexOf('@' + name);
+    if (i < 0) return false;
+    return true;
   }
 
   /* ───────────── 상태 ───────────── */
@@ -172,7 +223,7 @@
       roster: arr(d.roster).filter((r) => r && r.id).map(function (r) {
         return {
           id: String(r.id), name: r.name || '피클', style: styleOf(r), consonant: r.consonant || '',
-          color: r.color || '#7C5CFF', exp: r.exp || 'smile',
+          color: r.color || '#7C5CFF', exp: r.exp || 'smile', ai: !!r.ai,
           x: typeof r.x === 'number' ? r.x : null, y: typeof r.y === 'number' ? r.y : null,
           area: r.area || '', status: r.status || '', lastAt: r.lastAt || r.at || 0
         };
@@ -491,7 +542,7 @@
     if (!p || !p.id) return;
     const rec = {
       id: String(p.id), name: p.name || '피클', style: styleOf(p), consonant: p.consonant || '',
-      color: p.color || '#7C5CFF', exp: p.exp || 'smile',
+      color: p.color || '#7C5CFF', exp: p.exp || 'smile', ai: !!p.ai,
       x: typeof p.x === 'number' ? p.x : null, y: typeof p.y === 'number' ? p.y : null,
       area: p.area || (typeof p.x === 'number' ? areaOf(p.x, p.y) : ''),
       status: p.status || '', lastAt: p.at || Date.now()
@@ -515,6 +566,32 @@
     clearTimeout(rosterPublishTimer);
     rosterPublishTimer = setTimeout(function () { publishState(0); }, 1200);
   }
+  function aiPresence() {
+    return {
+      id: aiId(), name: aiName(), style: AI_STYLE, color: AI_COLOR,
+      exp: aiBusy ? 'focus' : 'smile', x: 64, y: 34, area: 'work',
+      status: aiBusy ? 'AI · 답변 작성 중' : 'AI 비서 · 대기 중',
+      at: Date.now(), ai: true
+    };
+  }
+  function publishAiPresence() {
+    if (!aiOn()) {
+      if (aiHadPresence) {
+        aiHadPresence = false;
+        if (net.mode === 'mqtt') mqttPublish(T_USERS + '/' + aiId(), '', true);
+        roster.delete(aiId());
+        renderChars(); renderPeople();
+      }
+      return;
+    }
+    aiHadPresence = true;
+    const p = aiPresence();
+    if (net.mode === 'mqtt') mqttPublish(T_USERS + '/' + p.id, p, true);
+    else if (net.mode === 'firebase') fbPut('/pickleOffice/' + ROOM + '/users/' + p.id + '.json', p);
+    roster.set(p.id, p);
+    touchRoster(p);
+  }
+
   function publishPresence(force) {
     if (!me) return;
     const p = myPresence();
@@ -529,6 +606,7 @@
     const mine = roster.get(clientId);
     roster.set(clientId, p);
     touchRoster(p);
+    publishAiPresence();
     if (!mine || force) renderPeople();
     renderChars();
   }
@@ -644,11 +722,13 @@
       if (bub.textContent !== label) bub.textContent = label;
       bub.title = label;
       const bossNow = isBoss(p.name);
-      $('.nametag', el).innerHTML = crownHTML(p.name) + esc(p.name || '피클');
+      const aiNow = !!p.ai;
+      $('.nametag', el).innerHTML = aiMark(p) + crownHTML(p.name) + esc(p.name || '피클');
       const crownEl = $('.crown', el);
       if (crownEl) crownEl.hidden = !bossNow;
       el.classList.toggle('boss', bossNow);
-      el.title = (bossNow ? '👑 대표 · ' : '') + (p.name || '피클') + ' · ' + label;
+      el.classList.toggle('ai', aiNow);
+      el.title = (aiNow ? '🤖 AI 비서 · ' : (bossNow ? '👑 대표 · ' : '')) + (p.name || '피클') + ' · ' + label;
       const say = sayMap.get(p.id);
       const sayEl = $('.say', el);
       if (say && say.until > Date.now()) {
@@ -724,7 +804,7 @@
       const st = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area] || '대기 중');
       return '<li class="' + (mine ? 'me' : '') + '">' +
         '<span class="ava">' + avatarSVG(p, 30) + '</span>' +
-        '<span class="who"><b>' + crownHTML(p.name) + esc(p.name || '피클') + (mine ? ' (나)' : '') + rolePill(p.name) +
+        '<span class="who"><b>' + aiMark(p) + crownHTML(p.name) + esc(p.name || '피클') + (mine ? ' (나)' : '') + aiPill(p) + rolePill(p.name) +
           '</b><small>' + esc(st) + '</small></span>' +
         '</li>';
     }).join('') +
@@ -738,7 +818,7 @@
       rl.innerHTML = rec.length ? rec.map(function (r) {
         return '<li>' +
           '<span class="ava">' + avatarSVG(charParts(r), 30) + '</span>' +
-          '<span class="who"><b>' + crownHTML(r.name) + esc(r.name || '피클') + rolePill(r.name) +
+          '<span class="who"><b>' + aiMark(r) + crownHTML(r.name) + esc(r.name || '피클') + aiPill(r) + rolePill(r.name) +
             '</b><small>자리비움 · ' + agoStr(r.lastAt) + '</small></span>' +
           '</li>';
       }).join('') : '<li class="empty-recent"><span class="who"><b>아직 없습니다</b><small>한 번 입장한 피클은 여기에 남습니다</small></span></li>';
@@ -864,6 +944,9 @@
     let mCount = 0;
     fresh.forEach(function (m) { if (isForMe(m)) mCount++; });
     if (away) addUnread(fresh.length, mCount);
+    fresh.forEach(function (m) {
+      if (!m.ai && mentionsAI(m.text)) askAI(m.text, m);
+    });
     fresh.slice(-3).forEach(function (m) {
       const mention = isForMe(m);
       if (!mention && !away) return;
@@ -891,6 +974,110 @@
     });
   }
 
+  /* ───────────── AI 비서: 브라우저에서 직접 호출 ───────────── */
+  function aiContextLines(limit) {
+    const lines = [];
+    (doc.pins || []).slice(-5).forEach(function (p) { lines.push('📌 고정 안건: ' + clipText(p.text, 120)); });
+    (doc.chat || []).filter(function (m) { return m && m.kind !== 'sys'; }).slice(-(limit || 14)).forEach(function (m) {
+      lines.push((m.ai ? '🤖 ' : '') + (m.nick || '피클') + ': ' + clipText(m.text, 220));
+    });
+    return lines.join('\n');
+  }
+
+  function aiSystemPrompt() {
+    const role = (aiCfg && aiCfg.role) || AI_ROLE_DEFAULT;
+    return role + '\n\n너의 이름은 "' + aiName() + '"이다. 방은 "#' + ROOM + '"이고, 너는 다른 피클들과 함께 이 방에 참여한 독립된 비서다.' +
+      ' 답변은 3~6문장 또는 짧은 목록으로, 회의실 채팅에 바로 붙여도 자연스럽게 쓴다.';
+  }
+
+  async function callOpenAI(system, userText) {
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + aiCfg.key },
+      body: JSON.stringify({
+        model: aiCfg.model || AI_MODELS.openai,
+        temperature: 0.6,
+        max_tokens: 500,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: userText }
+        ]
+      })
+    });
+    if (!res.ok) {
+      let detail = '';
+      try { const j = await res.json(); detail = (j.error && (j.error.message || j.error.type)) || ''; } catch (e) { /* */ }
+      throw new Error('OpenAI ' + res.status + (detail ? ' · ' + clipText(detail, 120) : ''));
+    }
+    const j = await res.json();
+    const out = j && j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content;
+    return String(out || '').trim();
+  }
+
+  async function callGemini(system, userText) {
+    const model = aiCfg.model || AI_MODELS.gemini;
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' +
+      encodeURIComponent(model) + ':generateContent?key=' + encodeURIComponent(aiCfg.key);
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: 'user', parts: [{ text: userText }] }],
+        generationConfig: { temperature: 0.6, maxOutputTokens: 512 }
+      })
+    });
+    if (!res.ok) {
+      let detail = '';
+      try { const j = await res.json(); detail = (j.error && j.error.message) || ''; } catch (e) { /* */ }
+      throw new Error('Gemini ' + res.status + (detail ? ' · ' + clipText(detail, 120) : ''));
+    }
+    const j = await res.json();
+    const cand = j && j.candidates && j.candidates[0];
+    const parts = cand && cand.content && cand.content.parts;
+    return String((parts || []).map(function (p) { return p.text || ''; }).join('')).trim();
+  }
+
+  function aiCall(system, userText) {
+    return (aiCfg.provider === 'gemini') ? callGemini(system, userText) : callOpenAI(system, userText);
+  }
+
+  function postAiMessage(text, trigger) {
+    if (!text) return;
+    const now = Date.now();
+    const msg = {
+      id: rid('m'), by: aiId(), nick: aiName(), style: AI_STYLE, color: AI_COLOR,
+      exp: 'happy', text: clipText(text, 900), at: now, rev: now, ai: true
+    };
+    if (trigger && trigger.id) msg.reply = { id: trigger.id, nick: trigger.nick || '피클', by: trigger.by || '', text: clipText(trigger.text, 120) };
+    doc.chat.push(msg);
+    doc.chat = doc.chat.slice(-CHAT_MAX);
+    seenChat.add(msg.id);
+    saveLocal();
+    showSpeech(msg.by, msg.text);
+    renderChat(); publishState(60);
+  }
+
+  async function askAI(question, trigger) {
+    if (!aiOn()) { openAiModal(); toast('AI 비서를 먼저 켜고 API 키를 넣어 주세요'); return; }
+    if (aiBusy) return;
+    aiBusy = true;
+    publishAiPresence(); renderPeople();
+    try {
+      const ctx = aiContextLines(14);
+      const ask = (question && String(question).trim()) ? String(question).trim() : '지금까지 대화를 정리하고 다음에 할 일을 제안해 줘';
+      const userText = '방의 최근 기록:\n' + (ctx || '(아직 대화 없음)') + '\n\n요청: ' + clipText(ask, 500);
+      const out = await aiCall(aiSystemPrompt(), userText);
+      if (!out) throw new Error('빈 응답');
+      postAiMessage(out, trigger);
+    } catch (err) {
+      toast('🤖 AI 호출 실패: ' + clipText(err && err.message ? err.message : '알 수 없는 오류', 90), 6000);
+    } finally {
+      aiBusy = false;
+      publishAiPresence(); renderPeople();
+    }
+  }
+
   /* ───────────── 렌더: 회의실 ───────────── */
   let replyTo = null;
 
@@ -915,9 +1102,9 @@
           '<span class="q-mark">↩️</span><b>' + esc(m.reply.nick || '피클') + '</b>' +
           '<span class="q-txt">' + esc(clipText(m.reply.text, 46)) + '</span></button>'
       : '';
-    return '<div class="msg ' + (mine ? 'mine' : '') + (isBoss(m.nick) ? ' boss' : '') + '" data-msg="' + esc(m.id) + '">' +
+    return '<div class="msg ' + (mine ? 'mine' : '') + (isBoss(m.nick) ? ' boss' : '') + (m.ai ? ' ai' : '') + '" data-msg="' + esc(m.id) + '">' +
       '<span class="ava">' + avatarSVG(charParts(m), 34) + '</span>' +
-      '<div class="body"><div class="meta"><b>' + crownHTML(m.nick) + esc(m.nick || '피클') + '</b>' + rolePill(m.nick) +
+      '<div class="body"><div class="meta"><b>' + aiMark(m) + crownHTML(m.nick) + esc(m.nick || '피클') + '</b>' + aiPill(m) + rolePill(m.nick) +
       '<span>' + nowStr(m.at) + '</span></div>' +
       q +
       '<div class="text">' + esc(m.text) + '</div>' +
@@ -1004,6 +1191,7 @@
     seenChat.add(msg.id);
     clearReply();
     saveLocal(); renderChat(); publishState(60);
+    if (mentionsAI(msg.text)) askAI(msg.text, msg);
   }
 
   function renderPins() {
@@ -1084,7 +1272,9 @@
     $('#onboard').hidden = false;
   }
   function buildPickers() {
-    $('#styleGrid').innerHTML = STYLES.map(function (s) {
+    const grid = $('#styleGrid');
+    if (!grid) return;   // 구버전 HTML 캐시 대비
+    grid.innerHTML = STYLES.map(function (s) {
       return '<button class="pick style-pick" data-style="' + s.id + '" aria-pressed="' + (draft.style === s.id) + '" title="' + s.name + '">' +
         '<span class="mini">' + avatarSVG({ style: s.id, color: draft.color, exp: draft.exp }, 34, true) + '</span>' +
         '<span class="pn">' + s.name + '</span></button>';
@@ -1122,6 +1312,70 @@
       publishState(80);
     }
     toast(me.name + ' 님 입장! 방 코드 #' + ROOM);
+  }
+
+  /* ───────────── AI 비서 설정 모달 ───────────── */
+  function openAiModal() {
+    const c = aiCfg || {};
+    $('#aiModal').hidden = false;
+    $('#aiOn').checked = !!(aiCfg && aiCfg.on);
+    $('#aiProvider').value = c.provider === 'gemini' ? 'gemini' : 'openai';
+    $('#aiModel').value = c.model || AI_MODELS[$('#aiProvider').value];
+    $('#aiName').value = c.name || AI_DEFAULT_NAME;
+    $('#aiRole').value = c.role || AI_ROLE_DEFAULT;
+    $('#aiKey').value = c.key || '';
+    const out = $('#aiTestOut');
+    out.hidden = true; out.textContent = '';
+    syncAiModelHint();
+  }
+  function syncAiModelHint() {
+    const p = $('#aiProvider').value;
+    $('#aiModel').placeholder = AI_MODELS[p];
+    $('#aiModelHint').textContent = p === 'gemini'
+      ? 'Gemini: gemini-2.5-flash (무료 티어) · gemini-2.5-pro 등'
+      : 'OpenAI: gpt-4o-mini · gpt-4.1-mini 등';
+  }
+  function readAiForm() {
+    const provider = $('#aiProvider').value === 'gemini' ? 'gemini' : 'openai';
+    return {
+      on: $('#aiOn').checked,
+      provider: provider,
+      model: ($('#aiModel').value || '').trim() || AI_MODELS[provider],
+      name: ($('#aiName').value || '').trim().slice(0, 12) || AI_DEFAULT_NAME,
+      role: ($('#aiRole').value || '').trim().slice(0, 400) || AI_ROLE_DEFAULT,
+      key: ($('#aiKey').value || '').trim()
+    };
+  }
+  function aiSave() {
+    const c = readAiForm();
+    if (c.on && !c.key) { toast('API 키를 넣어야 AI 비서가 답할 수 있습니다'); $('#aiKey').focus(); return; }
+    if (c.on && !c.name) { toast('AI 비서 이름을 넣어 주세요'); return; }
+    const before = aiId();
+    saveAi(c);
+    if (before !== aiId() && aiHadPresence) {
+      if (net.mode === 'mqtt') mqttPublish(T_USERS + '/' + before, '', true);
+      roster.delete(before); aiHadPresence = false;
+    }
+    publishAiPresence();
+    renderChars(); renderPeople();
+    $('#aiModal').hidden = true;
+    toast(c.on ? ('🤖 ' + c.name + ' 연결됨 · 회의실에서 @' + c.name + ' 으로 부르세요') : 'AI 비서를 껐습니다');
+  }
+  async function aiTest() {
+    const c = readAiForm();
+    const out = $('#aiTestOut');
+    if (!c.key) { out.hidden = false; out.textContent = 'API 키를 먼저 넣어 주세요.'; return; }
+    out.hidden = false; out.textContent = '연결 확인 중…';
+    const backup = aiCfg;
+    aiCfg = c;
+    try {
+      const t = await aiCall(aiSystemPrompt(), '연결 확인입니다. "연결됐습니다"라고만 답해 주세요.');
+      out.textContent = '✅ 연결됨 — ' + (clipText(t, 80) || '(응답 비어 있음)');
+    } catch (err) {
+      out.textContent = '⚠️ ' + clipText(err && err.message ? err.message : '연결 실패', 160);
+    } finally {
+      aiCfg = backup;   // 테스트는 저장하지 않는다
+    }
   }
 
   /* ───────────── 초대 링크 ───────────── */
@@ -1206,7 +1460,7 @@
     $('#btnStatus').addEventListener('click', function () { applyStatus($('#statusInput').value); });
     $('#statusInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); applyStatus(this.value); } });
 
-    $('#chatLog').addEventListener('click', function (e) {
+    if ($('#chatLog')) $('#chatLog').addEventListener('click', function (e) {
       const rb = e.target.closest('[data-reply]');
       if (rb) { setReply(rb.dataset.reply); return; }
       const rx = e.target.closest('[data-react]');
@@ -1218,7 +1472,22 @@
       const go = e.target.closest('[data-goto]');
       if (go) gotoMsg(go.dataset.goto);
     });
-    $('#replyCancel').addEventListener('click', clearReply);
+    const rbCancel = $('#replyCancel');
+    if (rbCancel) rbCancel.addEventListener('click', clearReply);
+
+    const aiBtn = $('#btnAskAi');
+    if (aiBtn) aiBtn.addEventListener('click', function () {
+      if (!me) { openOnboard(true); return; }
+      if (!aiOn()) { openAiModal(); toast('AI 비서를 켜고 API 키를 넣으면 회의실에서 답합니다'); return; }
+      const v = ($('#chatInput').value || '').trim();
+      if (v) {
+        $('#chatInput').value = '';
+        sendChat(mentionsAI(v) ? v : ('@' + aiName() + ' ' + v));
+        return;
+      }
+      const q = '@' + aiName() + ' 지금까지 대화 정리하고 다음 할 일 3개만 정리해 줘';
+      sendChat(q);
+    });
 
     $('#chatForm').addEventListener('submit', function (e) {
       e.preventDefault();
@@ -1330,6 +1599,22 @@
       $('#dbModal').hidden = false;
     });
     $('#btnDbClose').addEventListener('click', function () { $('#dbModal').hidden = true; });
+
+    $('#btnAi').addEventListener('click', openAiModal);
+    $('#btnAiClose').addEventListener('click', function () { $('#aiModal').hidden = true; });
+    $('#btnAiSave').addEventListener('click', aiSave);
+    $('#btnAiTest').addEventListener('click', aiTest);
+    $('#btnAiOff').addEventListener('click', function () {
+      saveAi(Object.assign({}, readAiForm(), { on: false }));
+      $('#aiOn').checked = false;
+      publishAiPresence(); renderChars(); renderPeople();
+      $('#aiModal').hidden = true;
+      toast('AI 비서를 껐습니다');
+    });
+    $('#aiProvider').addEventListener('change', function () {
+      $('#aiModel').value = '';
+      syncAiModelHint();
+    });
     $('#btnFbSave').addEventListener('click', function () {
       const v = ($('#fbInput').value || '').trim().replace(/\/+$/, '');
       if (!/^https:\/\/[^\s]+\.firebaseio\.com$/i.test(v) && !/^https:\/\/[^\s]+\.firebasedatabase\.app$/i.test(v)) {
@@ -1343,12 +1628,17 @@
     });
 
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') { $('#dbModal').hidden = true; if (me) $('#onboard').hidden = true; if (replyTo) clearReply(); }
+      if (e.key === 'Escape') {
+        $('#dbModal').hidden = true; $('#aiModal').hidden = true;
+        if (me) $('#onboard').hidden = true;
+        if (replyTo) clearReply();
+      }
     });
 
     window.addEventListener('pagehide', function () {
       if (net.mode === 'mqtt' && net.mqtt && net.mqtt.connected) {
         try { net.mqtt.publish(T_MY, '', { qos: 0, retain: true }); } catch (err) { /* */ }
+        if (aiOn()) { try { net.mqtt.publish(T_USERS + '/' + aiId(), '', { qos: 0, retain: true }); } catch (err) { /* */ } }
       }
     });
   }

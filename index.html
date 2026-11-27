@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261128f">
+<link rel="stylesheet" href="assets/style.css?v=20261128g">
 </head>
 <body>
 
@@ -31,6 +31,7 @@
     </div>
     <div class="topbtns">
       <button class="btn btn-primary" id="btnInvite">🔗 비서실 초대 링크 복사</button>
+      <button class="btn" id="btnAi">🤖 AI 비서</button>
       <button class="btn" id="btnDb">⚙️ DB 설정</button>
       <button class="btn" id="btnMe">👤 내 캐릭터</button>
     </div>
@@ -199,7 +200,8 @@
           <button type="button" class="rb-x" id="replyCancel" aria-label="답글 취소">✕</button>
         </div>
         <form class="chat-input" id="chatForm">
-          <input id="chatInput" type="text" maxlength="300" placeholder="메시지를 입력하고 Enter" autocomplete="off">
+          <input id="chatInput" type="text" maxlength="300" placeholder="메시지를 입력하고 Enter (@자비스 로 AI 호출)" autocomplete="off">
+          <button class="btn ai-ask" type="button" id="btnAskAi" title="AI 비서에게 묻기">🤖 AI에게</button>
           <button class="btn btn-primary" type="submit">보내기</button>
         </form>
       </div>
@@ -281,6 +283,60 @@
   </div>
 </div>
 
+<!-- ───────────── 🤖 AI 비서 설정 ───────────── -->
+<div class="modal" id="aiModal" hidden>
+  <div class="sheet">
+    <h2>🤖 AI 비서 연결</h2>
+    <p class="sub">내 브라우저에 API 키를 저장하고, 회의실에서 <b>@이름</b>으로 부르면 AI가 같은 방에
+      독립된 비서 캐릭터로 답합니다. 답변은 실시간으로 방의 모든 피클 화면에 공유됩니다.</p>
+
+    <label class="ai-switch">
+      <input type="checkbox" id="aiOn">
+      <span>AI 비서 켜기 (오피스 맵·접속자 목록에 🤖 캐릭터로 참여)</span>
+    </label>
+
+    <div class="field">
+      <label for="aiProvider">제공자</label>
+      <select id="aiProvider">
+        <option value="openai">OpenAI (ChatGPT)</option>
+        <option value="gemini">Google Gemini (무료 티어)</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="aiModel">모델</label>
+      <input id="aiModel" type="text" placeholder="gpt-4o-mini" autocomplete="off">
+      <p class="hint small" id="aiModelHint">OpenAI: gpt-4o-mini · gpt-4.1-mini 등</p>
+    </div>
+
+    <div class="field">
+      <label for="aiName">AI 비서 이름</label>
+      <input id="aiName" type="text" maxlength="12" placeholder="자비스" value="자비스" autocomplete="off">
+    </div>
+
+    <div class="field">
+      <label for="aiRole">역할 · 말투</label>
+      <textarea id="aiRole" rows="3" maxlength="400" placeholder="예: 이사·화물 업무를 돕는 실무 비서. 짧게 정리한다."></textarea>
+    </div>
+
+    <div class="field">
+      <label for="aiKey">API 키</label>
+      <input id="aiKey" type="password" placeholder="sk-… 또는 AIza…" autocomplete="off">
+      <p class="hint small">🔒 키는 <b>이 브라우저(localStorage)에만</b> 저장됩니다. GitHub·MQTT·방 상태로는 전송되지 않고,
+        다른 피클에게도 보이지 않습니다.</p>
+    </div>
+
+    <p class="hint small" id="aiTestOut" hidden></p>
+
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btnAiTest" type="button">연결 테스트</button>
+      <button class="btn btn-ghost" id="btnAiOff" type="button">끄기</button>
+      <button class="btn" id="btnAiClose" type="button">닫기</button>
+      <button class="btn btn-primary" id="btnAiSave" type="button">저장</button>
+    </div>
+  </div>
+</div>
+
 <!-- ───────────── DB 설정 ───────────── -->
 <div class="modal" id="dbModal" hidden>
   <div class="sheet">
@@ -326,7 +382,7 @@ GET  같은 경로에 EventSource(text/event-stream)로 구독</pre>
 <div class="toast" id="toast" hidden></div>
 
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/avatar.js?v=20261128f"></script>
-<script src="assets/app.js?v=20261128f"></script>
+<script src="assets/avatar.js?v=20261128g"></script>
+<script src="assets/app.js?v=20261128g"></script>
 </body>
 </html>
