@@ -1292,6 +1292,8 @@
       { x: 63.4, y: 71.8 }, { x: 56.8, y: 60.0 }, { x: 47.5, y: 73.5 }, { x: 9.2, y: 76.8 }
     ]
   };
+  /* 의자에 앉은 모양이 되도록 발끝이 좌석 앞쪽에 오게 살짝 들어 올리는 값(%) */
+  const SIT_LIFT = { meeting: 1.5, boss: 1.8, work: 1.5, lounge: 1.2 };
   const CHAR_GAP = 6.4;          /* 캐릭터 폭(%) — 좌석이 모자랄 때만 이 간격으로 분산 */
   const seatUse = new Map();     /* id → { zone, idx } — 지금 화면에 앉아 있는 자리 */
 
@@ -1371,7 +1373,7 @@
       if (idx >= 0) {
         taken.add(seatKey(zone, idx));
         seatUse.set(p.id, { zone: zone, idx: idx });
-        x = seats[idx].x; y = seats[idx].y;
+        x = seats[idx].x; y = seats[idx].y - (SIT_LIFT[zone] || 0);
       } else {
         /* 좌석이 모자람 → 구역 첫 자리 주변에 겹치지 않게 분산 */
         const home = seats[0];
