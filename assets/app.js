@@ -985,12 +985,14 @@
       else doc.reviewers = normReviewers(deepSetCopy(doc.reviewers, seg.slice(2), data));
       board = true;
     } else if (a === 'debate') {
-      if (!data || typeof data !== 'object') { doc.debate = normDebate(data); }
-      else doc.debate = normDebate(pathMerge(doc.debate, seg.slice(1), data));
+      doc.debate = seg.length > 1
+        ? normDebate(pathMerge(doc.debate, seg.slice(1), data))
+        : normDebate(data && typeof data === 'object' ? data : null);
       board = true;
     } else if (a === 'meetingRules') {
-      if (!data || typeof data !== 'object') { doc.rules = normRules(data); }
-      else doc.rules = normRules(pathMerge(doc.rules, seg.slice(1), data));
+      doc.rules = seg.length > 1
+        ? normRules(pathMerge(doc.rules, seg.slice(1), data))
+        : normRules(data && typeof data === 'object' ? data : null);
       board = true;
     } else if (a === 'lock') {
       doc.lock = normLock(data);
