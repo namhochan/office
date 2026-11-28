@@ -410,7 +410,7 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus, textarea:f
 /* 🖼️🖼️ 여러 장 — 말풍선 안 정사각 썸네일 그리드 (2~3열, 9장까지 + 남은 장수) */
 .msg .pic-grid {
   display: grid; gap: 3px; width: 100%; overflow: hidden; border-radius: 12px;
-  background: #eef2f7;
+  background: transparent;
 }
 .msg .pic-grid.cols2 { grid-template-columns: repeat(2, 1fr); }
 .msg .pic-grid.cols3 { grid-template-columns: repeat(3, 1fr); }
