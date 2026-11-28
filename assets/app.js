@@ -2672,10 +2672,15 @@
     if (!vm || !vm.classList.contains('is-active')) return;
     const card = vm.querySelector('.chat-card');
     if (!card) return;
-    if (bigChat || window.innerWidth > 720) { card.style.height = ''; return; }
-    const top = card.getBoundingClientRect().top + (window.scrollY || 0);
-    const h = Math.max(320, Math.round(window.innerHeight - top - 8));
-    card.style.height = h + 'px';
+    const log = $('#chatLog');
+    const nearBottom = log ? (log.scrollHeight - log.scrollTop - log.clientHeight < 120) : false;
+    if (bigChat || window.innerWidth > 720) { card.style.height = ''; }
+    else {
+      const top = card.getBoundingClientRect().top + (window.scrollY || 0);
+      card.style.height = Math.max(320, Math.round(window.innerHeight - top - 8)) + 'px';
+    }
+    /* 높이를 바꾸면 보던 위치가 틀어지므로, 바닥을 보고 있었으면 다시 바닥으로 */
+    if (log && nearBottom) log.scrollTop = log.scrollHeight;
   }
   /* ⛶ 카톡 크게 보기 — 상단 헤더·탭·맵·안건 패널을 접고 채팅창을 화면 가득 채운다 */
   function setBigChat(on) {
