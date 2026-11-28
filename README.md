@@ -40,6 +40,28 @@
   누르면 **크게 보기(라이트박스)** 가 열려 `‹ ›` 버튼·`←` `→` 키로 사진을 넘겨 볼 수 있습니다. 글자 없이 사진만 보낼 수 있습니다.
   저장은 `state/chatMap/<글ID>.json` 에 1장이면 `image`(Data URL)·`imgW`·`imgH`, 여러 장이면 `imgs`(배열)·`imgSizes`(`[[w,h],…]`).
   옛 1장 형식(`image`)도 그대로 읽어 렌더링합니다.
+- **📎 파일 첨부 (한 번에 최대 10개 · AI가 내용을 바로 읽음)** — 입력창의 `📎` 버튼(사진 `🖼️` 옆)으로
+  PDF·TXT·MD·CSV·JSON·XML·코드·HWP·DOCX·XLSX·ZIP 등 **일반 파일을 여러 개** 고르거나, 회의실 화면에
+  **끌어다 놓으면** 이미지와 일반 파일을 자동으로 나눠 첨부합니다(사진은 🖼️ 대기열, 나머지는 📎 대기열).
+  입력창 위 미리보기에 파일 칩(**아이콘 · 파일명 · 용량 · 🤖 AI 읽기 표시 · `✕`**)이 나오고,
+  `N / 10개` 카운터·`＋ 파일`·`모두 빼기`로 관리합니다. 파일당 **1.5MB**, 한 말풍선 합계 **2MB**까지(넘으면 안내).
+  말풍선 안에서는 파일마다 **파일 카드**로 보이고 **`👁️ 내용`**(텍스트·PDF) · **`⬇️ 저장`** 버튼이 붙습니다.
+  저장 규격은 `state/chatMap/<글ID>.json` 의 **`files` 배열**입니다:
+  ```json
+  "files": [
+    { "name": "안건.txt", "size": 812, "mime": "text/plain",
+      "textPreview": "1. 인사\n2. …", "dataUrl": "data:text/plain;base64,…" },
+    { "name": "보고서.pdf", "size": 240000, "mime": "application/pdf",
+      "textPreview": "", "dataUrl": "data:application/pdf;base64,…" }
+  ]
+  ```
+  - **`textPreview`** — 텍스트 계열 파일(`.txt .md .csv .tsv .json .xml .html .css .js .py .log` 등)의 본문을
+    UTF-8로 읽어 **앞 12,000자**까지 담습니다. PDF도 FlateDecode 스트림과 `BT~ET` 텍스트 객체를 브라우저에서
+    가볍게 풀어 본문이 잡히면 여기에 담습니다(외부 라이브러리 없음, CID 폰트 PDF는 본문 추출을 건너뜀).
+    **그래서 `state/chatMap` JSON만 읽는 다른 AI 피클도 파일 내용을 바로 읽고 분석·답변할 수 있습니다.**
+    화면의 `👁️ 내용` 모달과 내장 `🤖 AI 비서`도 이 값을 그대로 읽습니다.
+  - **`dataUrl`** — 원본 파일(다운로드·PDF 미리보기용). PDF는 모달에서 `<iframe>` 미리보기와 `새 창으로 열기`를 제공합니다.
+  - 한글 CSV·TXT가 EUC-KR이면 깨진 글자가 많을 때 자동으로 한 번 더 읽습니다.
 - 내 글인지는 **닉네임**(공백·👑 무시)으로 판단합니다 — 다른 탭·다른 기기에서 같은 이름으로 쓴 글도 내 글로 붙습니다.
 
 ## 👑 대표 · 토론 · 🤖 AI 비서
@@ -203,6 +225,23 @@ PUT    <DB URL>/pickleOffice/<방>/state/del/cafeBoard/<글ID>.json # 지운 카
 PUT    <DB URL>/pickleOffice/<방>/users/<id>.json                 # 접속 중 표시
 GET    같은 경로에 EventSource(text/event-stream)로 구독
 ```
+
+글 1건(`state/chatMap/<메시지ID>.json`)에 사진·파일이 함께 실리는 형식:
+
+```json
+{
+  "id": "m_3", "by": "c1", "nick": "세라", "text": "회의 자료 첨부", "at": 1730000000000,
+  "imgs": ["data:image/jpeg;base64,…"], "imgSizes": [[900, 675]],
+  "files": [
+    { "name": "안건.md", "size": 1240, "mime": "text/markdown",
+      "textPreview": "# 회의 안건\n1. …", "dataUrl": "data:text/markdown;base64,…" }
+  ]
+}
+```
+
+**AI 피클이 파일을 읽는 방법** — `state/chatMap` 을 읽어 `files[].textPreview` 를 그대로 프롬프트에 넣으면 됩니다.
+`textPreview` 가 빈 파일은 본문이 추출되지 않은 바이너리(HWP·DOCX·XLSX·일부 PDF)이니 `name`·`mime` 으로만 다루고,
+원본이 필요하면 `dataUrl` 을 base64 디코드해 저장하세요.
 
 ## 🛡️ DB 보안과 다른 피클 감시(check.sh)
 

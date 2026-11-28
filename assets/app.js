@@ -1385,7 +1385,7 @@
     fresh.slice(-3).forEach(function (m) {
       const mention = isForMe(m);
       if (!mention && !away) return;
-      const preview = m.text || '📷 사진';
+      const preview = m.text || (msgImages(m).length ? '📷 사진' : (msgFiles(m).length ? '📎 파일 ' + msgFiles(m).length + '개' : ''));
       showSpeech(m.by, preview);
       notify({
         kind: 'chat', mention: mention, view: 'meeting', go: '바로 보기', focusMsg: m.id,
@@ -1415,9 +1415,33 @@
     const lines = [];
     (doc.pins || []).slice(-5).forEach(function (p) { lines.push('📌 고정 안건: ' + clipText(p.text, 120)); });
     (doc.chat || []).filter(function (m) { return m && m.kind !== 'sys'; }).slice(-(limit || 14)).forEach(function (m) {
-      lines.push((m.ai ? '🤖 ' : '') + (m.nick || '피클') + ': ' + (msgImages(m).length ? '📷 사진' + (msgImages(m).length > 1 ? ' ' + msgImages(m).length + '장' : '') + ' ' : '') + clipText(m.text, 220));
+      const nf = msgFiles(m).length;
+      lines.push((m.ai ? '🤖 ' : '') + (m.nick || '피클') + ': ' +
+        (msgImages(m).length ? '📷 사진' + (msgImages(m).length > 1 ? ' ' + msgImages(m).length + '장' : '') + ' ' : '') +
+        (nf ? '📎 파일 ' + nf + '개 ' : '') + clipText(m.text, 220));
     });
+    /* 📎 최근 첨부 파일의 본문을 AI가 읽도록 앞부분을 붙인다 (합계 8,000자까지) */
+    const fd = aiFileContext(8000);
+    if (fd) lines.push('\n📎 최근 첨부 파일 내용(앞부분):\n' + fd);
     return lines.join('\n');
+  }
+  /* 최근 파일 첨부 글 3건의 textPreview 를 예산 안에서 잘라 준다 — built-in AI 비서용 */
+  function aiFileContext(budget) {
+    let left = budget || 8000;
+    const out = [];
+    (doc.chat || []).filter(function (m) { return m && m.kind !== 'sys' && msgFiles(m).length; }).slice(-3)
+      .forEach(function (m) {
+        msgFiles(m).forEach(function (f) {
+          const tp = String(f.textPreview || '').trim();
+          const head = '— ' + (m.nick || '피클') + ' · ' + f.name + ' (' + fmtBytes(f.size) + ')';
+          if (!tp) { out.push(head + ' — 본문 미리보기 없음(파일 원본만 첨부)'); return; }
+          if (left <= 0) return;
+          const take = Math.min(tp.length, left, 3000);
+          out.push(head + (tp.length > take ? '\n' + tp.slice(0, take) + '\n…(이하 생략)' : '\n' + tp));
+          left -= take;
+        });
+      });
+    return out.join('\n');
   }
 
   function aiSystemPrompt() {
@@ -1566,6 +1590,11 @@
     if (i === 0 && m.imgW) return { w: m.imgW, h: m.imgH || 0 };
     return { w: 0, h: 0 };
   }
+  /* 글에 붙은 파일들 — state/chatMap 의 files 배열 (AI 피클은 textPreview 로 내용을 바로 읽는다) */
+  function msgFiles(m) {
+    if (!m || !Array.isArray(m.files)) return [];
+    return m.files.filter(function (f) { return f && f.name; });
+  }
   /* 말풍선 사진 HTML — 1장은 크게, 2장 이상은 2~3열 정사각 그리드(9장까지 + 남은 장수) */
   function galleryHTML(m, pics) {
     if (!pics || !pics.length) return '';
@@ -1599,6 +1628,9 @@
     /* 사진은 말풍선 안 썸네일로 — 여러 장이면 그리드, 누르면 크게 보기(라이트박스) */
     const pics = msgImages(m);
     const imgHTML = galleryHTML(m, pics);
+    /* 📎 파일은 말풍선 안 파일 카드로 — 내용 보기·다운로드 버튼 */
+    const files = msgFiles(m);
+    const fileHTML = files.length ? fileCardsHTML(m, files) : '';
     /* 상대 글에만 아바타·닉네임(대표/AI 배지)을 보여 준다 — 카톡처럼 내 글은 말풍선만 */
     const metaBits = [];
     if (!mine) metaBits.push('<b>' + aiMark(m) + crownHTML(m.nick) + esc(m.nick || '피클') + '</b>' + aiPill(m) + rolePill(m.nick));
@@ -1608,7 +1640,8 @@
       '<span class="ava">' + avatarSVG(charParts(m), 34) + '</span>' +
       '<div class="body">' + meta +
         '<div class="bubble-row"><div class="bubble-col">' + q +
-          '<div class="text' + (pics.length ? ' has-pic' : '') + (pics.length && !hasText ? ' pic' : '') + '">' + imgHTML + (hasText ? hl(m.text) : '') + '</div>' +
+          '<div class="text' + (pics.length ? ' has-pic' : '') + (pics.length && !hasText ? ' pic' : '') +
+            (files.length ? (pics.length ? ' has-files' : ' has-file') : '') + '">' + imgHTML + fileHTML + (hasText ? hl(m.text) : '') + '</div>' +
         '</div><span class="time">' + nowStr(m.at) + '</span></div>' +
       '<div class="msg-tools">' +
         '<button class="rx reply-btn" type="button" data-reply="' + esc(m.id) + '" title="이 글에 답글 달기">' +
@@ -1848,9 +1881,10 @@
     if (!m || m.kind === 'sys') return;
     if (!me) { openOnboard(true); return; }
     replyTo = { id: m.id, nick: m.nick || '피클', by: m.by || '', text: m.text };
-    if (!String(replyTo.text || '').trim() && msgImages(m).length) {
-      const nx = msgImages(m).length;
-      replyTo.text = nx > 1 ? '📷 사진 ' + nx + '장' : '📷 사진';
+    if (!String(replyTo.text || '').trim()) {
+      const nx = msgImages(m).length, nf = msgFiles(m).length;
+      if (nx) replyTo.text = nx > 1 ? '📷 사진 ' + nx + '장' : '📷 사진';
+      else if (nf) replyTo.text = '📎 파일 ' + nf + '개';
     }
     const bar = $('#replyBar');
     if (bar) {
@@ -1961,33 +1995,58 @@
   function pendingKbTotal() {
     return pendingImgs.reduce(function (s, p) { return s + imgKb(p.data); }, 0);
   }
-  /* 입력창 위 미리보기 — 썸네일 그리드 + 개별 ✕ + N / 20장 카운터 */
+  /* 입력창 위 미리보기 — 사진 썸네일 그리드 + 파일 칩 + 개별 ✕ + 카운터 */
   function renderAttach() {
-    const bar = $('#attachBar'), grid = $('#attachGrid'), meta = $('#attachMeta'), cnt = $('#attachCount');
+    const bar = $('#attachBar'), grid = $('#attachGrid'), list = $('#attachFiles');
+    const meta = $('#attachMeta'), cnt = $('#attachCount'), fcnt = $('#fileCount');
     if (!bar) return;
-    const n = pendingImgs.length;
-    bar.hidden = n === 0;
+    const n = pendingImgs.length, fn = pendingFiles.length;
+    bar.hidden = n === 0 && fn === 0;
     if (cnt) {
+      cnt.hidden = n === 0;
       cnt.textContent = n + ' / ' + IMG_MAX_COUNT + '장';
       cnt.classList.toggle('full', n >= IMG_MAX_COUNT);
     }
-    if (meta) meta.textContent = n ? ('약 ' + pendingKbTotal() + 'KB · 보내기를 누르면 한 말풍선으로 전송') : '';
-    if (!grid) return;
-    const thumbs = pendingImgs.map(function (p, i) {
-      return '<div class="ab-item"><img src="' + esc(p.data) + '" alt="첨부 사진 ' + (i + 1) + '">' +
-        '<button type="button" class="ab-x" data-abx="' + i + '" title="이 사진 빼기" aria-label="' + (i + 1) + '번째 사진 빼기">✕</button></div>';
-    }).join('');
-    const add = n < IMG_MAX_COUNT
-      ? '<button type="button" class="ab-add" data-abadd="1" title="사진 더 고르기" aria-label="사진 더 고르기">＋</button>'
-      : '';
-    grid.innerHTML = thumbs + add;
-    grid.scrollTop = grid.scrollHeight;
+    if (fcnt) {
+      fcnt.hidden = fn === 0;
+      fcnt.textContent = fn + ' / ' + FILE_MAX_COUNT + '개';
+      fcnt.classList.toggle('full', fn >= FILE_MAX_COUNT);
+    }
+    if (meta) {
+      const bits = [];
+      if (n) bits.push('사진 ' + n + '장 약 ' + pendingKbTotal() + 'KB');
+      if (fn) bits.push('파일 ' + fn + '개 ' + fmtBytes(pendingFileBytes()));
+      meta.textContent = bits.length ? (bits.join(' · ') + ' · 보내기를 누르면 한 말풍선으로 전송') : '';
+    }
+    if (grid) {
+      grid.hidden = n === 0;
+      if (n) {
+        const thumbs = pendingImgs.map(function (p, i) {
+          return '<div class="ab-item"><img src="' + esc(p.data) + '" alt="첨부 사진 ' + (i + 1) + '">' +
+            '<button type="button" class="ab-x" data-abx="' + i + '" title="이 사진 빼기" aria-label="' + (i + 1) + '번째 사진 빼기">✕</button></div>';
+        }).join('');
+        const add = n < IMG_MAX_COUNT
+          ? '<button type="button" class="ab-add" data-abadd="1" title="사진 더 고르기" aria-label="사진 더 고르기">＋</button>'
+          : '';
+        grid.innerHTML = thumbs + add;
+        grid.scrollTop = grid.scrollHeight;
+      } else {
+        grid.innerHTML = '';
+      }
+    }
+    if (list) {
+      list.hidden = fn === 0;
+      if (fn) list.innerHTML = fileChipsHTML(); else list.innerHTML = '';
+    }
   }
   function clearAttach() {
     pendingImgs = [];
+    pendingFiles = [];
     renderAttach();
     const fi = $('#chatImgInput');
     if (fi) fi.value = '';
+    const ff = $('#chatFileInput');
+    if (ff) ff.value = '';
   }
   function removeAttachAt(i) {
     const k = parseInt(i, 10);
@@ -2034,23 +2093,398 @@
     }
   }
   function attachChatImage(file) { return attachChatImages(file ? [file] : []); }
-  /* 붙여넣기: 이미지 여러 장을 한꺼번에 (스크린샷 여러 장 등) */
+  /* 붙여넣기: 이미지 여러 장을 한꺼번에 (스크린샷 여러 장 등) — 이미지가 아닌 파일은 📎 파일로 */
   function pickImageFromPaste(e) {
     const cd = e && e.clipboardData;
     if (!cd) return false;
     const items = cd.items || [];
-    const files = [];
+    const pics = [], docs = [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
-      if (it && it.kind === 'file' && /^image\//.test(String(it.type || ''))) {
-        const f = it.getAsFile ? it.getAsFile() : null;
-        if (f) files.push(f);
+      if (!it || it.kind !== 'file') continue;
+      const f = it.getAsFile ? it.getAsFile() : null;
+      if (!f) continue;
+      if (/^image\//.test(String(it.type || f.type || ''))) pics.push(f);
+      else docs.push(f);
+    }
+    if (!pics.length && !docs.length) return false;
+    e.preventDefault();
+    if (pics.length) attachChatImages(pics);
+    if (docs.length) attachChatFiles(docs);
+    return true;
+  }
+
+  /* ───────────── 📎 회의실 파일 첨부 (PDF·TXT·MD·CSV·문서 … AI가 바로 읽는 규격) ─────────────
+     state/chatMap/{id} 에 files:[{name,size,mime,textPreview,dataUrl}] 로 저장한다.
+     텍스트 파일은 본문을 textPreview(최대 12,000자)에 담아 두므로, 화면 없이 DB만 읽는
+     다른 AI 피클도 파일 내용을 바로 읽고 분석·답변할 수 있다. */
+  const FILE_MAX_COUNT = 10;                  // 한 번에 첨부할 수 있는 최대 파일 수
+  const FILE_TEXT_MAX = 12000;                // textPreview 에 담는 본문 최대 글자 수
+  const FILE_MAX_BYTES = 1.5 * 1024 * 1024;   // 파일 1개 상한
+  const FILE_POOL_BYTES = 2 * 1024 * 1024;    // 한 말풍선 합계 상한
+  const FILE_TEXT_EXT = ['txt', 'text', 'md', 'markdown', 'mdx', 'csv', 'tsv', 'json', 'jsonl', 'ndjson',
+    'xml', 'html', 'htm', 'xhtml', 'css', 'scss', 'less', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'vue', 'svelte',
+    'py', 'ipynb', 'log', 'yml', 'yaml', 'ini', 'cfg', 'conf', 'env', 'toml', 'properties', 'sql', 'sh', 'bash',
+    'zsh', 'bat', 'cmd', 'ps1', 'java', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'go', 'rb', 'php', 'rs', 'swift',
+    'kt', 'kts', 'scala', 'lua', 'pl', 'r', 'm', 'dart', 'tex', 'srt', 'vtt', 'gitignore', 'dockerfile', 'gradle'];
+  let pendingFiles = [];                     // [{ name, size, mime, textPreview, dataUrl }] — 보내기 전 대기열
+
+  function fileExt(name) {
+    const m = /\.([A-Za-z0-9]{1,8})$/.exec(String(name || '').trim());
+    return m ? m[1].toLowerCase() : '';
+  }
+  function isTextLike(name, mime) {
+    const mt = String(mime || '').toLowerCase();
+    if (/^text\//.test(mt)) return true;
+    if (/^application\/(json|ld\+json|xml|javascript|x-javascript|x-yaml|yaml|x-sh|sql|x-httpd-php|x-ndjson)$/.test(mt)) return true;
+    if (mt === 'image/svg+xml') return true;
+    const ext = fileExt(name);
+    return !!ext && FILE_TEXT_EXT.indexOf(ext) >= 0;
+  }
+  function fileKindOf(f) {
+    const ext = fileExt(f && f.name);
+    const mt = String((f && f.mime) || '').toLowerCase();
+    if (ext === 'pdf' || mt === 'application/pdf') return 'pdf';
+    if (isTextLike(f && f.name, mt)) return 'text';
+    return 'other';
+  }
+  function fileCanView(f) {
+    if (String((f && f.textPreview) || '').trim()) return true;
+    return fileKindOf(f) === 'pdf' && !!(f && f.dataUrl);
+  }
+  function fileIcon(f) {
+    const ext = fileExt(f && f.name);
+    const mt = String((f && f.mime) || '').toLowerCase();
+    if (ext === 'pdf' || mt === 'application/pdf') return '📕';
+    if (/^(docx?|hwp|hwpx|odt|rtf|pages)$/.test(ext)) return '📘';
+    if (/^(xlsx?|csv|tsv|ods|numbers)$/.test(ext)) return '📗';
+    if (/^(pptx?|odp|key)$/.test(ext)) return '📙';
+    if (/^(zip|rar|7z|tar|gz|tgz)$/.test(ext)) return '🗜️';
+    if (isTextLike(f && f.name, mt)) return '📄';
+    if (/^(png|jpe?g|gif|webp|svg|bmp|heic)$/.test(ext)) return '🖼️';
+    return '📎';
+  }
+  function fmtBytes(n) {
+    const b = Math.max(0, Number(n) || 0);
+    if (b < 1024) return b + 'B';
+    if (b < 1024 * 1024) return (Math.round((b / 1024) * 10) / 10) + 'KB';
+    return (Math.round((b / 1024 / 1024) * 10) / 10) + 'MB';
+  }
+  function clipPreview(t) {
+    const s = String(t == null ? '' : t)
+      .replace(/\u0000/g, '').replace(/\r\n?/g, '\n').replace(/[\u0001-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+      .replace(/[ \t]+\n/g, '\n');
+    return s.slice(0, FILE_TEXT_MAX);
+  }
+  function readAsTextFile(file) {
+    return new Promise(function (res, rej) {
+      const fr = new FileReader();
+      fr.onload = function () { res(String(fr.result || '')); };
+      fr.onerror = function () { rej(new Error('본문을 읽지 못했습니다')); };
+      fr.readAsText(file, 'utf-8');
+    }).then(function (txt) {
+      /* 한글 CSV·TXT 가 EUC-KR 이면 깨져서 들어온다 — 깨진 글자가 많으면 한 번 더 읽어 본다 */
+      const bad = (txt.match(/\uFFFD/g) || []).length;
+      if (bad < 3 || bad < txt.length * 0.01) return txt;
+      return new Promise(function (res) {
+        const fr = new FileReader();
+        fr.onload = function () { res(String(fr.result || '')); };
+        fr.onerror = function () { res(txt); };
+        try { fr.readAsText(file, 'euc-kr'); } catch (e) { res(txt); }
+      });
+    });
+  }
+
+  /* ── PDF 본문 가벼운 추출 (외부 라이브러리 없이) ──
+     FlateDecode 스트림을 브라우저 내장 DecompressionStream 으로 풀고, 텍스트 객체(BT~ET)
+     안의 문자열만 모은다. CID 폰트 등 풀리지 않는 PDF 는 조용히 포기하고 미리보기·다운로드만 제공한다. */
+  function bytesToLatin1(bytes) {
+    let out = '';
+    const CH = 8192;
+    for (let i = 0; i < bytes.length; i += CH) {
+      out += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    }
+    return out;
+  }
+  async function inflateBytes(bytes, raw) {
+    if (typeof DecompressionStream === 'undefined' || typeof Blob === 'undefined' || typeof Response === 'undefined') return null;
+    try {
+      const ds = new DecompressionStream(raw ? 'deflate-raw' : 'deflate');
+      const ab = await new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer();
+      return new Uint8Array(ab);
+    } catch (e) { return null; }
+  }
+  function pdfStreamsText(s) {
+    let out = '', inText = false, i = 0;
+    while (i < s.length) {
+      const c = s.charAt(i);
+      if (!inText) {
+        if (c === 'B' && s.charAt(i + 1) === 'T') { inText = true; out += '\n'; i += 2; continue; }
+        i++; continue;
+      }
+      if (c === 'E' && s.charAt(i + 1) === 'T') { inText = false; out += '\n'; i += 2; continue; }
+      if (c === '(') {
+        let j = i + 1, depth = 1, t = '';
+        while (j < s.length && depth > 0) {
+          const d = s.charAt(j);
+          if (d === '\\') {
+            const n = s.charAt(j + 1);
+            if (n === 'n' || n === 'r') { t += '\n'; j += 2; continue; }
+            if (n === 't') { t += '\t'; j += 2; continue; }
+            if (n === 'b' || n === 'f' || n === '\n') { j += 2; continue; }
+            if (n === '\r') { j += (s.charAt(j + 2) === '\n' ? 3 : 2); continue; }
+            if (n >= '0' && n <= '7') {
+              let o = n, k = j + 2;
+              while (k < s.length && o.length < 3 && s.charAt(k) >= '0' && s.charAt(k) <= '7') { o += s.charAt(k); k++; }
+              t += String.fromCharCode(parseInt(o, 8)); j = k; continue;
+            }
+            t += n; j += 2; continue;
+          }
+          if (d === '(') depth++;
+          else if (d === ')') { depth--; if (depth === 0) { j++; break; } }
+          t += d; j++;
+        }
+        out += t;
+        i = j; continue;
+      }
+      if (c === 'T' && /[dD*]/.test(s.charAt(i + 1))) { out += '\n'; i += 2; continue; }
+      if (c === "'" || c === '"') { out += '\n'; i++; continue; }
+      i++;
+    }
+    return out;
+  }
+  function looksLikeText(s) {
+    const t = String(s || '');
+    if (t.replace(/\s/g, '').length < 20) return '';
+    let good = 0, total = 0;
+    for (let i = 0; i < t.length && total < 6000; i++) {
+      const code = t.charCodeAt(i);
+      total++;
+      if (code === 9 || code === 10 || code === 13 || (code >= 32 && code < 0xD800) ||
+        (code >= 0xAC00 && code <= 0xD7A3) || (code >= 0x3131 && code <= 0x318E)) good++;
+    }
+    return total && good / total >= 0.7 ? t : '';
+  }
+  async function pdfTextExtract(buf) {
+    try {
+      const bytes = new Uint8Array(buf);
+      const latin = bytesToLatin1(bytes);
+      let out = '', m, guard = 0;
+      const re = /stream\r?\n/g;
+      while ((m = re.exec(latin)) && guard++ < 40) {
+        const start = m.index + m[0].length;
+        const end = latin.indexOf('endstream', start);
+        if (end < 0) break;
+        const head = latin.slice(Math.max(0, m.index - 600), m.index);
+        if (/\/FlateDecode/.test(head)) {
+          let e2 = end;
+          while (e2 > start && (bytes[e2 - 1] === 10 || bytes[e2 - 1] === 13)) e2--;
+          let inf = await inflateBytes(bytes.subarray(start, e2), false);
+          if (!inf) inf = await inflateBytes(bytes.subarray(start, e2), true);
+          if (inf) {
+            const txt = bytesToLatin1(inf);
+            if (/\bBT\b/.test(txt) && /T[jJ'"]/.test(txt)) out += pdfStreamsText(txt) + '\n';
+          }
+        } else if (!/\/Filter/.test(head)) {
+          const txt = latin.slice(start, end);
+          if (/\bBT\b/.test(txt) && /T[jJ'"]/.test(txt)) out += pdfStreamsText(txt) + '\n';
+        }
+        re.lastIndex = end + 9;
+        if (out.length > FILE_TEXT_MAX * 2) break;
+      }
+      const clean = looksLikeText(clipPreview(out));
+      return clean ? clean.trim() : '';
+    } catch (e) { return ''; }
+  }
+
+  /* 파일 하나를 저장 규격(rec)으로 — 원본 dataUrl + 텍스트/PDF 본문 미리보기 */
+  async function makeFileRecord(file, name) {
+    const rec = { name: name, size: file.size || 0, mime: String(file.type || ''), textPreview: '', dataUrl: '' };
+    try { rec.dataUrl = await readAsDataURL(file); } catch (e) { rec.dataUrl = ''; }
+    if (isTextLike(name, rec.mime)) {
+      try { rec.textPreview = clipPreview(await readAsTextFile(file)); } catch (e) { /* 본문을 못 읽어도 파일은 첨부 */ }
+    } else if (fileKindOf(rec) === 'pdf') {
+      try {
+        rec.textPreview = await pdfTextExtract(await file.arrayBuffer());
+      } catch (e) { rec.textPreview = ''; }
+    }
+    return rec;
+  }
+
+  /* 파일 여러 개를 받아 하나씩 읽어 대기열에 쌓는다 (최대 10개 · 파일당 1.5MB · 합계 2MB) */
+  async function attachChatFiles(files) {
+    if (!files || !files.length) return;
+    if (!me) { openOnboard(true); return; }
+    const list = Array.prototype.slice.call(files).filter(function (f) {
+      return f && !/^image\//.test(String(f.type || ''));
+    });
+    if (!list.length) { toast('📎 사진은 🖼️ 버튼으로 첨부해 주세요'); return; }
+    const room = FILE_MAX_COUNT - pendingFiles.length;
+    if (room <= 0) { toast('📎 파일은 한 번에 최대 ' + FILE_MAX_COUNT + '개까지입니다 (지금 가득 찼습니다)', 3600); return; }
+    const take = list.slice(0, room);
+    if (list.length > room) toast('📎 최대 ' + FILE_MAX_COUNT + '개까지만 첨부됩니다 (' + (list.length - room) + '개 제외)', 3800);
+    let used = pendingFiles.reduce(function (s, f) { return s + (f.size || 0); }, 0);
+    const failed = [];
+    for (let i = 0; i < take.length; i++) {
+      const file = take[i];
+      const name = String(file.name || ('파일' + (i + 1))).slice(0, 120);
+      if ((file.size || 0) > FILE_MAX_BYTES) { failed.push(name + ' — 1.5MB가 넘습니다'); continue; }
+      if (used + (file.size || 0) > FILE_POOL_BYTES) { failed.push(name + ' — 한 말풍선 합계 2MB를 넘습니다'); continue; }
+      toast('📎 ' + clipText(name, 22) + ' 여는 중… (' + (i + 1) + '/' + take.length + ')', 1800);
+      try {
+        const rec = await makeFileRecord(file, name);
+        pendingFiles.push(rec);
+        used += (file.size || 0);
+        renderAttach();
+      } catch (err) {
+        failed.push(name + ' — ' + ((err && err.message) || '읽지 못했습니다'));
       }
     }
-    if (!files.length) return false;
-    e.preventDefault();
-    attachChatImages(files);
-    return true;
+    if (pendingFiles.length) {
+      const ai = pendingFiles.filter(function (f) { return String(f.textPreview || '').trim(); }).length;
+      toast('📎 파일 ' + pendingFiles.length + '개 첨부 · ' + fmtBytes(used) +
+        (ai ? ' · AI가 읽는 파일 ' + ai + '개' : '') +
+        (failed.length ? ' (' + failed.length + '개 제외)' : ''), 3200);
+      const ta = $('#chatInput');
+      if (ta) ta.focus();
+    } else if (failed.length) {
+      toast('📎 ' + failed[0], 4400);
+    }
+  }
+  function removeFileAt(i) {
+    const k = parseInt(i, 10);
+    if (!(k >= 0) || k >= pendingFiles.length) return;
+    pendingFiles.splice(k, 1);
+    renderAttach();
+  }
+  function pendingFileBytes() { return pendingFiles.reduce(function (s, f) { return s + (f.size || 0); }, 0); }
+  /* 입력창 위 파일 칩 — 아이콘·파일명·용량·AI 읽기 표시·✕ */
+  function fileChipSubHTML(f) {
+    const ext = (fileExt(f.name) || 'file').toUpperCase().slice(0, 6);
+    const bits = [ext, fmtBytes(f.size)];
+    const tp = String(f.textPreview || '').trim();
+    if (tp) bits.push('🤖 AI가 본문 ' + tp.length.toLocaleString('ko-KR') + '자를 읽습니다');
+    else if (fileKindOf(f) === 'pdf') bits.push('PDF · 미리보기·다운로드');
+    else bits.push('다운로드');
+    return bits.map(esc).join(' · ');
+  }
+  function fileChipsHTML() {
+    return pendingFiles.map(function (f, i) {
+      return '<li class="ab-file"><span class="af-ico" aria-hidden="true">' + fileIcon(f) + '</span>' +
+        '<span class="af-body"><b class="af-name" title="' + esc(f.name) + '">' + esc(f.name) + '</b>' +
+        '<span class="af-sub">' + fileChipSubHTML(f) + '</span></span>' +
+        '<button type="button" class="af-x" data-fabx="' + i + '" title="이 파일 빼기" aria-label="' + esc(f.name) + ' 빼기">✕</button></li>';
+    }).join('');
+  }
+  /* 말풍선 안 파일 카드 — 아이콘·파일명·용량·AI 읽기 가능·내용 보기·다운로드 */
+  function fileCardsHTML(m, files) {
+    const cards = files.map(function (f, i) {
+      const ext = (fileExt(f.name) || 'file').toUpperCase().slice(0, 6);
+      const ai = String(f.textPreview || '').trim()
+        ? '<span class="fc-ai" title="AI 피클이 이 내용을 바로 읽을 수 있습니다">🤖 AI 읽기 가능</span>' : '';
+      return '<div class="file-card" data-filecard="' + esc(m.id) + ':' + i + '">' +
+        '<span class="fc-ico" aria-hidden="true">' + fileIcon(f) + '</span>' +
+        '<span class="fc-body"><b class="fc-name" title="' + esc(f.name) + '">' + esc(f.name) + '</b>' +
+          '<span class="fc-sub">' + esc(ext + ' · ' + fmtBytes(f.size)) + '</span>' + ai + '</span>' +
+        '<span class="fc-acts">' +
+          (fileCanView(f) ? '<button class="fc-btn" type="button" data-fileview="' + esc(m.id) + ':' + i + '" title="내용 보기">👁️ <span class="fc-l">내용</span></button>' : '') +
+          '<button class="fc-btn" type="button" data-filedl="' + esc(m.id) + ':' + i + '" title="다운로드">⬇️ <span class="fc-l">저장</span></button>' +
+        '</span></div>';
+    }).join('');
+    return '<div class="file-list">' + cards + '</div>';
+  }
+
+  /* ── 파일 내용 보기 모달 · 다운로드 ── */
+  let fmKey = null, fmBlobUrl = '';
+  function revokeFmBlob() {
+    if (fmBlobUrl) { try { URL.revokeObjectURL(fmBlobUrl); } catch (e) { /* */ } fmBlobUrl = ''; }
+  }
+  function msgFileAt(key) {
+    const s = String(key || '');
+    const i = s.lastIndexOf(':');
+    if (i < 0) return null;
+    const m = findMsg(s.slice(0, i));
+    const files = msgFiles(m);
+    const f = files[parseInt(s.slice(i + 1), 10) || 0];
+    if (!m || !f) return null;
+    return { m: m, f: f };
+  }
+  function blobUrlOfFile(f) {
+    if (!f || !f.dataUrl) return Promise.resolve('');
+    return fetch(f.dataUrl).then(function (r) { return r.blob(); })
+      .then(function (b) { return URL.createObjectURL(b); });
+  }
+  async function openFileView(key) {
+    const hit = msgFileAt(key);
+    if (!hit) return;
+    const f = hit.f, m = hit.m;
+    const modal = $('#fileModal'), body = $('#fmBody'), nm = $('#fmName'), meta = $('#fmMeta');
+    const ico = $('#fmIco'), openA = $('#fmOpen'), foot = $('#fmFoot');
+    if (!modal || !body) return;
+    fmKey = key;
+    revokeFmBlob();
+    modal.hidden = false;
+    if (nm) nm.textContent = f.name || '파일';
+    if (meta) meta.textContent = ((fileExt(f.name) || 'FILE').toUpperCase()) + ' · ' + fmtBytes(f.size) + ' · ' + (m.nick || '피클') + ' · ' + nowStr(m.at);
+    if (ico) ico.textContent = fileIcon(f);
+    if (openA) { openA.hidden = true; openA.removeAttribute('href'); }
+    if (foot) { foot.hidden = true; foot.textContent = ''; }
+    body.innerHTML = '<p class="fm-note">여는 중…</p>';
+    const tp = String(f.textPreview || '');
+    if (tp.trim()) {
+      body.innerHTML = '<pre class="fm-pre">' + esc(tp) + '</pre>';
+      if (foot && tp.length >= FILE_TEXT_MAX) {
+        foot.hidden = false;
+        foot.textContent = '앞 ' + FILE_TEXT_MAX.toLocaleString('ko-KR') + '자까지 저장했습니다 · 전체 내용은 다운로드해서 보세요';
+      }
+      return;
+    }
+    if (fileKindOf(f) === 'pdf' && f.dataUrl) {
+      try {
+        fmBlobUrl = await blobUrlOfFile(f);
+        if (fmKey !== key) return;
+        body.innerHTML = '<iframe class="fm-pdf" src="' + esc(fmBlobUrl) + '" title="PDF 미리보기"></iframe>';
+        if (openA) { openA.href = fmBlobUrl; openA.hidden = false; }
+        if (foot) { foot.hidden = false; foot.textContent = 'PDF 본문은 자동으로 글로 추출되지 않았습니다 · 다운로드하거나 AI 피클에게 파일을 직접 전달해 주세요'; }
+      } catch (e) {
+        body.innerHTML = '<p class="fm-note">PDF를 열지 못했습니다 · ⬇️ 다운로드해서 확인해 주세요</p>';
+      }
+      return;
+    }
+    body.innerHTML = '<p class="fm-note">이 형식은 브라우저에서 내용을 보여 줄 수 없습니다 (HWP·DOCX·XLSX·ZIP 등) · ⬇️ 다운로드해서 확인해 주세요</p>';
+  }
+  function closeFileView() {
+    const modal = $('#fileModal'), body = $('#fmBody');
+    if (modal) modal.hidden = true;
+    if (body) body.innerHTML = '';
+    revokeFmBlob();
+    fmKey = null;
+  }
+  function triggerDownload(href, name) {
+    const a = document.createElement('a');
+    a.href = href; a.download = name || 'file'; a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 0);
+  }
+  function downloadMsgFile(key) {
+    const hit = msgFileAt(key);
+    if (!hit) return;
+    const f = hit.f;
+    if (/^data:/.test(String(f.dataUrl || ''))) {
+      triggerDownload(f.dataUrl, f.name);
+      toast('📎 ' + clipText(f.name, 24) + ' 다운로드');
+      return;
+    }
+    const tp = String(f.textPreview || '');
+    if (tp) {
+      const url = URL.createObjectURL(new Blob([tp], { type: 'text/plain;charset=utf-8' }));
+      triggerDownload(url, f.name);
+      setTimeout(function () { URL.revokeObjectURL(url); }, 6000);
+      toast('📎 ' + clipText(f.name, 24) + ' 저장 (본문 일부)');
+      return;
+    }
+    toast('📎 이 파일은 저장할 원본이 없습니다', 3200);
   }
 
   /* ───────────── 🖼️ 사진 크게 보기 (라이트박스 · 여러 장 넘기기) ───────────── */
@@ -2098,7 +2532,8 @@
     if (!me) return;
     const body = clipTextKeep(text, CHAT_TEXT_MAX);
     const imgs = pendingImgs.slice();
-    if (!body && !imgs.length) return;
+    const files = pendingFiles.slice();
+    if (!body && !imgs.length && !files.length) return;
     const now = Date.now();
     const msg = {
       id: rid('m'), by: clientId, nick: me.name, style: styleOf(me), consonant: me.consonant || '',
@@ -2112,8 +2547,19 @@
       msg.imgW = imgs[0].w; msg.imgH = imgs[0].h;   // 옛 화면은 첫 장만 크게 보여 준다
       msg.image = imgs[0].data;
     }
+    /* 📎 파일 — name·size·mime·textPreview·dataUrl 만 남긴다 (다른 피클 AI가 읽는 규격) */
+    if (files.length) {
+      msg.files = files.map(function (f) {
+        return {
+          name: String(f.name || 'file').slice(0, 120), size: f.size || 0,
+          mime: String(f.mime || ''), textPreview: String(f.textPreview || '').slice(0, FILE_TEXT_MAX),
+          dataUrl: String(f.dataUrl || '')
+        };
+      });
+    }
     if (replyTo) {
-      msg.reply = { id: replyTo.id, nick: replyTo.nick, by: replyTo.by, text: clipText(replyTo.text || '📷 사진', 120) };
+      const tail = imgs.length ? '📷 사진' + (imgs.length > 1 ? ' ' + imgs.length + '장' : '') : (files.length ? '📎 파일 ' + files.length + '개' : '');
+      msg.reply = { id: replyTo.id, nick: replyTo.nick, by: replyTo.by, text: clipText(replyTo.text || tail || '메시지', 120) };
       const tag = '@' + replyTo.nick;
       if (body && String(body).toLowerCase().indexOf(tag.toLowerCase()) < 0) msg.text = tag + ' ' + body;
     }
@@ -2224,7 +2670,9 @@
   function sendMsgToWork(m) {
     if (!me) { openOnboard(true); return; }
     if (!m || m.kind === 'sys') return;
-    const title = clipTextKeep(String(m.text).replace(/^(\s*@\S+)+\s*/, ''), 120) || '(내용 없음)';
+    const title = clipTextKeep(String(m.text).replace(/^(\s*@\S+)+\s*/, ''), 120) ||
+      (msgFiles(m).length ? ('📎 ' + msgFiles(m).map(function (f) { return f.name; }).join(', '))
+        : (msgImages(m).length ? '📷 사진' : '(내용 없음)'));
     /* 💬 글에 멘션이 있으면 담당자를 자동으로 채운다 */
     const who = guessAssignee(m.text);
     const meta = assigneeMeta(who);
@@ -3036,6 +3484,10 @@
     if ($('#chatLog')) $('#chatLog').addEventListener('click', function (e) {
       const im = e.target.closest('[data-img]');
       if (im) { e.preventDefault(); openLightbox(im.dataset.img, im.dataset.idx || 0); return; }
+      const fv = e.target.closest('[data-fileview]');
+      if (fv) { e.preventDefault(); openFileView(fv.dataset.fileview); return; }
+      const fdl = e.target.closest('[data-filedl]');
+      if (fdl) { e.preventDefault(); downloadMsgFile(fdl.dataset.filedl); return; }
       const dm = e.target.closest('[data-delmsg]');
       if (dm) { e.preventDefault(); deleteChatMsg(dm.dataset.delmsg); return; }
       const nt = e.target.closest('[data-notice]');
@@ -3153,12 +3605,24 @@
       sendChat(q);
     });
 
-    /* 🖼️ 사진 첨부: 파일 여러 장 선택 · Ctrl+V 붙여넣기 · 끌어다 놓기 · 미리보기 관리 (최대 20장) */
+    /* 🖼️ 사진 · 📎 파일 첨부: 여러 개 선택 · Ctrl+V 붙여넣기 · 끌어다 놓기 · 미리보기 관리 */
     const pickBtn = $('#btnPickImg');
     if (pickBtn) pickBtn.addEventListener('click', function () {
       if (!me) { openOnboard(true); return; }
       const fi = $('#chatImgInput');
       if (fi) fi.click();
+    });
+    const pickFileBtn = $('#btnPickFile');
+    if (pickFileBtn) pickFileBtn.addEventListener('click', function () {
+      if (!me) { openOnboard(true); return; }
+      const fi = $('#chatFileInput');
+      if (fi) fi.click();
+    });
+    const fileInput = $('#chatFileInput');
+    if (fileInput) fileInput.addEventListener('change', function () {
+      const files = fileInput.files ? Array.prototype.slice.call(fileInput.files) : [];
+      if (files.length) attachChatFiles(files);
+      fileInput.value = '';           // 같은 파일을 다시 골라도 첨부되게
     });
     const imgInput = $('#chatImgInput');
     if (imgInput) imgInput.addEventListener('change', function () {
@@ -3171,11 +3635,21 @@
       abar.addEventListener('click', function (e) {
         const x = e.target.closest('[data-abx]');
         if (x) { e.preventDefault(); removeAttachAt(x.dataset.abx); return; }
+        const fx = e.target.closest('[data-fabx]');
+        if (fx) { e.preventDefault(); removeFileAt(fx.dataset.fabx); return; }
         const add = e.target.closest('[data-abadd], #attachMore');
         if (add) {
           e.preventDefault();
           if (!me) { openOnboard(true); return; }
           const fi = $('#chatImgInput');
+          if (fi) fi.click();
+          return;
+        }
+        const fadd = e.target.closest('#fileMore');
+        if (fadd) {
+          e.preventDefault();
+          if (!me) { openOnboard(true); return; }
+          const fi = $('#chatFileInput');
           if (fi) fi.click();
           return;
         }
@@ -3211,7 +3685,12 @@
         const dt = e.dataTransfer;
         if (!dt || !dt.files || !dt.files.length) return;
         e.preventDefault();
-        attachChatImages(Array.prototype.slice.call(dt.files));
+        /* 떨어뜨린 것 중 이미지와 일반 파일을 나눠 각각 첨부 */
+        const all = Array.prototype.slice.call(dt.files);
+        const pics = all.filter(function (f) { return /^image\//.test(String(f.type || '')); });
+        const docs = all.filter(function (f) { return !/^image\//.test(String(f.type || '')); });
+        if (pics.length) attachChatImages(pics);
+        if (docs.length) attachChatFiles(docs);
       });
     }
     const lbClose = $('#btnLbClose');
@@ -3222,6 +3701,13 @@
     if (lbNext) lbNext.addEventListener('click', function () { lbStep(1); });
     const lb = $('#imgModal');
     if (lb) lb.addEventListener('click', function (e) { if (e.target === lb) closeLightbox(); });
+    /* 📎 파일 내용 보기 모달 */
+    const fClose = $('#fmClose');
+    if (fClose) fClose.addEventListener('click', closeFileView);
+    const fDown = $('#fmDown');
+    if (fDown) fDown.addEventListener('click', function () { if (fmKey) downloadMsgFile(fmKey); });
+    const fModal = $('#fileModal');
+    if (fModal) fModal.addEventListener('click', function (e) { if (e.target === fModal) closeFileView(); });
     /* 라이트박스가 열려 있으면 ← → 로 사진을 넘긴다 */
     document.addEventListener('keydown', function (e) {
       const m = $('#imgModal');
@@ -3263,7 +3749,7 @@
         if (softKeyboard()) return;                         // 모바일은 Enter = 줄바꿈, 전송은 버튼
         e.preventDefault();
         const v = chatValue();
-        if (!v && !pendingImgs.length) return;
+        if (!v && !pendingImgs.length && !pendingFiles.length) return;
         if (!me) { openOnboard(true); return; }
         clearChatInput();
         sendChat(v);
@@ -3274,7 +3760,7 @@
     $('#chatForm').addEventListener('submit', function (e) {
       e.preventDefault();
       const v = chatValue();
-      if (!v && !pendingImgs.length) return;
+      if (!v && !pendingImgs.length && !pendingFiles.length) return;
       if (!me) { openOnboard(true); return; }
       clearChatInput();
       sendChat(v);
@@ -3463,12 +3949,13 @@
 
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
-        const modalOpen = ['#dbModal', '#aiModal', '#assignModal', '#lockModal', '#onboard', '#imgModal'].some(function (s) {
+        const modalOpen = ['#dbModal', '#aiModal', '#assignModal', '#lockModal', '#onboard', '#imgModal', '#fileModal'].some(function (s) {
           const el = $(s); return !!(el && !el.hidden);
         });
         $('#dbModal').hidden = true; $('#aiModal').hidden = true;
         const am = $('#assignModal'); if (am) am.hidden = true;
         closeLightbox();
+        closeFileView();
         if (me) $('#onboard').hidden = true;
         if (replyTo) clearReply();
         if (bigChat && !modalOpen) setBigChat(false);
