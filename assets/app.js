@@ -2661,6 +2661,7 @@
   function setMeetMap(on) {
     meetMapOpen = !!on;
     store(MEET_MAP_KEY, meetMapOpen ? '1' : '0');
+    if (meetMapOpen && bigChat) setBigChat(false);   // 크게 보기 중에는 맵을 접어 두므로 먼저 돌아간다
     if (meetMapOpen && !($('#view-meeting') && $('#view-meeting').classList.contains('is-active'))) setView('meeting');
     applyMeetMap();
     if (meetMapOpen) { const log = $('#chatLog'); if (log) log.scrollTop = log.scrollHeight; }
