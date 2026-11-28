@@ -2178,6 +2178,7 @@
       dlB.innerHTML = Array.from(new Set(items.map(function (i) { return i.board; }).filter(Boolean)))
         .map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('');
     }
+    paintCafeDup();   // 다른 피클이 글을 지우거나 고치면 경고도 바로 맞춘다
     if (!items.length) {
       listEl.innerHTML = '<p class="cafe-empty">아직 등록된 카페 글이 없습니다.<br>왼쪽에서 첫 글을 등록해 보세요 — 같은 키워드로 또 쓰는 일을 막아 줍니다.</p>';
       return;
