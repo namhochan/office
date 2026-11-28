@@ -840,6 +840,8 @@ body.is-locked .topbar .topbtns, body.is-locked .topbar .roomchip { opacity: .35
   .clean-btn .cs { display: inline; }
   .chat-clean { gap: 3px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .chat-clean::-webkit-scrollbar { display: none; }
+  .chat-input .char-count { display: none; }
+  .chat-input textarea { padding: 9px 11px; }
   .msg { max-width: 90%; }
   .msg .ava { width: 30px; height: 30px; }
   .msg .text { font-size: 13px; padding: 7px 10px; }
