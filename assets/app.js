@@ -3211,6 +3211,13 @@
     else if (!me) openOnboard(true);
     else { publishPresence(true); }
 
+    if (window.innerWidth <= 720) {
+      const ci = $('#chatInput');
+      if (ci) {
+        ci.placeholder = '메시지 입력 · Enter 전송 / Shift+Enter 줄바꿈';
+        ci.setAttribute('aria-label', '회의실 메시지');
+      }
+    }
     if (fb.url) startFirebase();
     else connectMqtt();
 
