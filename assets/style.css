@@ -832,6 +832,8 @@ body.is-locked .topbar .topbtns, body.is-locked .topbar .roomchip { opacity: .35
   .chat-card { height: calc(100dvh - 172px); min-height: 380px; }
   #view-meeting.map-open .chat-card { height: calc(100dvh - 430px); min-height: 280px; }
   .chat-head { padding: 9px 10px 7px; gap: 6px; }
+  .chat-head .ch-title { gap: 5px; }
+  .chat-head .ch-title .hint { font-size: 11px; min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .chat-clean { gap: 3px; }
   .clean-btn { font-size: 10.5px; padding: 2px 7px; border-width: 1.5px; }
   .clean-btn .cl { display: none; }
