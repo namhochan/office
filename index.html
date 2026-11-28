@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261128m">
+<link rel="stylesheet" href="assets/style.css?v=20261128n">
 </head>
 <body>
 
@@ -190,8 +190,16 @@
     <div class="meeting-grid">
       <div class="chat-card">
         <div class="chat-head">
-          <h2>회의실</h2>
-          <p class="hint" id="presenceLine">접속한 피클끼리 실시간 대화</p>
+          <div class="ch-title">
+            <h2>회의실</h2>
+            <p class="hint" id="presenceLine">접속한 피클끼리 실시간 대화</p>
+          </div>
+          <div class="chat-clean">
+            <button class="btn btn-ghost clean-btn" type="button" id="btnKeepRecent"
+                    title="오래된 글을 정리하고 최근 30개만 남깁니다">🧹 최근 30개만 남기기</button>
+            <button class="btn btn-ghost clean-btn danger" type="button" id="btnClearChat"
+                    title="회의실 채팅을 모두 지웁니다 (안건·일감은 그대로)">🗑️ 전체 비우기</button>
+          </div>
         </div>
         <div class="chat-log" id="chatLog" aria-live="polite"></div>
         <div class="reply-bar" id="replyBar" hidden>
@@ -385,7 +393,7 @@ GET  같은 경로에 EventSource(text/event-stream)로 구독</pre>
 <div class="toast" id="toast" hidden></div>
 
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/avatar.js?v=20261128m"></script>
-<script src="assets/app.js?v=20261128m"></script>
+<script src="assets/avatar.js?v=20261128n"></script>
+<script src="assets/app.js?v=20261128n"></script>
 </body>
 </html>

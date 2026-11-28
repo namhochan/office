@@ -46,7 +46,9 @@
   const AI_ROLE_DEFAULT = '너는 "피클 합동 비서실"의 AI 비서다. 회의실 대화와 고정 안건을 읽고 한국어로 짧고 실무적으로 답한다. 필요하면 다음에 할 일을 2~3개로 제안한다.';
   const AI_MODELS = { openai: 'gpt-4o-mini', gemini: 'gemini-2.5-flash' };
   const PRESENCE_TTL = 24000;
-  const CHAT_MAX = 200;
+  const CHAT_MAX = 150;       // 채팅 자동 보관 상한 — 넘으면 가장 오래된 글부터 자동 정리
+  const CHAT_KEEP = 30;       // 🧹 '최근 N개만 남기기' 기본 보관 수
+  const CHAT_DEL_MAX = 300;   // 지운 글 표시(다른 화면에서 되살아나지 않게) 보관 수
   const ROSTER_MAX = 60;      // 최근 다녀간 피클 보관 수
   const RECENT_SHOW = 8;      // 우측 패널에 보여줄 최근 인원
   const SAY_MS = 6000;        // 캐릭터 머리 위에 채팅 요약을 띄우는 시간
@@ -176,7 +178,7 @@
     return null;
   })();
 
-  let doc = { v: 1, chat: [], pins: [], tasks: [], roster: [], del: { pins: [], tasks: [] }, ts: 0 };
+  let doc = { v: 1, chat: [], pins: [], tasks: [], roster: [], del: { pins: [], tasks: [], chat: [] }, ts: 0 };
   const roster = new Map();          // id → presence
   const topicBase = 'pickle-office/v1/' + ROOM;
   const T_STATE = topicBase + '/state';
@@ -233,7 +235,10 @@
           area: r.area || '', status: r.status || '', lastAt: r.lastAt || r.at || 0
         };
       }).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, ROSTER_MAX),
-      del: { pins: arr(del.pins).slice(-200), tasks: arr(del.tasks).slice(-200) },
+      del: {
+        pins: arr(del.pins).slice(-200), tasks: arr(del.tasks).slice(-200),
+        chat: arr(del.chat).filter((x) => x && x.id).map((x) => ({ id: String(x.id), at: x.at || 0 })).slice(-CHAT_DEL_MAX)
+      },
       ts: d.ts || 0
     };
   }
@@ -251,10 +256,12 @@
     const l = normalise(local);
     const del = {
       pins: unionBy(l.del.pins, i.del.pins, 'at').slice(-200),
-      tasks: unionBy(l.del.tasks, i.del.tasks, 'at').slice(-200)
+      tasks: unionBy(l.del.tasks, i.del.tasks, 'at').slice(-200),
+      chat: unionBy(l.del.chat, i.del.chat, 'at').slice(-CHAT_DEL_MAX)
     };
     const pinDel = new Map(del.pins.map((x) => [x.id, x.at || 0]));
     const taskDel = new Map(del.tasks.map((x) => [x.id, x.at || 0]));
+    const chatDel = new Set(del.chat.map((x) => x.id));
     const pins = unionBy(l.pins, i.pins, 'at')
       .filter((p) => !(pinDel.has(p.id) && pinDel.get(p.id) >= (p.at || 0)))
       .sort((a, b) => (a.at || 0) - (b.at || 0));
@@ -264,7 +271,9 @@
       .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, ROSTER_MAX);
     return {
       v: 1,
-      chat: unionBy(l.chat, i.chat, 'rev').sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-CHAT_MAX),
+      chat: unionBy(l.chat, i.chat, 'rev')
+        .filter((m) => !chatDel.has(m.id))
+        .sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-CHAT_MAX),
       pins: pins,
       tasks: tasks,
       roster: rosterMerged,
@@ -513,6 +522,7 @@
     detectChat(); detectPins();
     const sig = (d) => JSON.stringify({
       chat: d.chat.map((m) => [m.id, m.at, m.rev || 0]), pins: d.pins.map((m) => [m.id, m.at]),
+      dc: d.del.chat.map((m) => [m.id, m.at || 0]),
       tasks: d.tasks.map((m) => [m.id, m.updatedAt]),
       dp: d.del.pins.map((m) => [m.id, m.at]), dt: d.del.tasks.map((m) => [m.id, m.at])
     });
@@ -530,7 +540,7 @@
       const payload = {
         v: 1, chat: doc.chat.slice(-CHAT_MAX), pins: doc.pins, tasks: doc.tasks,
         roster: doc.roster || [],
-        del: doc.del || { pins: [], tasks: [] }, ts: doc.ts, by: me ? me.name : ''
+        del: doc.del || { pins: [], tasks: [], chat: [] }, ts: doc.ts, by: me ? me.name : ''
       };
       const j = JSON.stringify(payload);
       if (j === lastStateJSON && !force) return;
@@ -1088,9 +1098,7 @@
       exp: 'happy', text: clipText(text, 900), at: now, rev: now, ai: true
     };
     if (trigger && trigger.id) msg.reply = { id: trigger.id, nick: trigger.nick || '피클', by: trigger.by || '', text: clipText(trigger.text, 120) };
-    doc.chat.push(msg);
-    doc.chat = doc.chat.slice(-CHAT_MAX);
-    seenChat.add(msg.id);
+    pushChat(msg);
     saveLocal();
     showSpeech(msg.by, msg.text);
     renderChat(); publishState(60);
@@ -1134,7 +1142,8 @@
 
   function chatMsgHTML(m) {
     const mine = m.by === clientId || (me && m.nick === me.name && !m.by);
-    if (m.kind === 'sys') return '<div class="msg sys" data-msg="' + esc(m.id) + '"><div class="text">' + esc(m.text) + '</div></div>';
+    if (m.kind === 'sys') return '<div class="msg sys" data-msg="' + esc(m.id) + '"><div class="text">' + esc(m.text) + '</div>' +
+      '<button class="msg-del sys-del" type="button" data-delmsg="' + esc(m.id) + '" title="이 알림 지우기" aria-label="이 알림 지우기">✕</button></div>';
     const q = m.reply
       ? '<button class="quote" type="button" data-goto="' + esc(m.reply.id || '') + '" title="원문으로">' +
           '<span class="q-mark">↩️</span><b>' + esc(m.reply.nick || '피클') + '</b>' +
@@ -1150,7 +1159,77 @@
         '<button class="rx reply-btn" type="button" data-reply="' + esc(m.id) + '" title="이 글에 답글 달기">' +
           '<span class="rx-e">↩️</span><span class="rx-l">토론/답글</span></button>' +
         reactBar(m) +
+        '<button class="rx del-btn" type="button" data-delmsg="' + esc(m.id) + '" title="이 메시지 지우기">' +
+          '<span class="rx-e">🗑️</span><span class="rx-l">삭제</span></button>' +
       '</div></div></div>';
+  }
+
+  /* ───────────── 회의실 글 청소 · 삭제 ───────────── */
+  function chatDelMark() {
+    doc.del = doc.del || {};
+    if (!Array.isArray(doc.del.chat)) doc.del.chat = [];
+    if (!Array.isArray(doc.del.pins)) doc.del.pins = [];
+    if (!Array.isArray(doc.del.tasks)) doc.del.tasks = [];
+    return doc.del.chat;
+  }
+  /* 지운 글은 '삭제 표시(del.chat)'를 남겨 다른 피클 화면에서도 다시 살아나지 않게 한다. */
+  function tombstoneChat(ids, at) {
+    if (!ids || !ids.length) return 0;
+    const gone = new Set(ids);
+    const t = at || Date.now();
+    const mark = chatDelMark();
+    ids.forEach(function (id) { mark.push({ id: String(id), at: t }); });
+    const uniq = new Map();
+    mark.forEach(function (x) { if (x && x.id) uniq.set(String(x.id), x); });
+    doc.del.chat = Array.from(uniq.values()).slice(-CHAT_DEL_MAX);
+    doc.chat = doc.chat.filter(function (m) { return !gone.has(m.id); });
+    /* 답글 대상이 사라졌으면 인용을 걷어 내고 새 버전으로 알린다 */
+    doc.chat.forEach(function (m) {
+      if (m && m.reply && gone.has(m.reply.id)) { delete m.reply; m.rev = Date.now(); }
+    });
+    if (replyTo && gone.has(replyTo.id)) clearReply();
+    return gone.size;
+  }
+  /* 채팅 한 건 추가 + 자동 상한(CHAT_MAX) 넘은 만큼 가장 오래된 글 정리 */
+  function pushChat(msg) {
+    doc.chat.push(msg);
+    seenChat.add(msg.id);
+    const over = doc.chat.length - CHAT_MAX;
+    if (over > 0) {
+      doc.chat = doc.chat.slice(-CHAT_MAX);
+      return over;
+    }
+    return 0;
+  }
+  function deleteChatMsg(id) {
+    if (!me) { openOnboard(true); return; }
+    const m = findMsg(id);
+    if (!m) return;
+    tombstoneChat([id]);
+    saveLocal(); renderChat(); publishState(60);
+    toast('메시지 1개를 지웠습니다');
+  }
+  function keepRecentChat(n) {
+    if (!me) { openOnboard(true); return; }
+    const keep = clamp(parseInt(n, 10) || CHAT_KEEP, 1, CHAT_MAX);
+    const sorted = doc.chat.slice().sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+    const drop = sorted.length - keep;
+    if (drop <= 0) { toast('이미 최근 ' + keep + '개 이하입니다'); return; }
+    tombstoneChat(sorted.slice(0, drop).map(function (m) { return m.id; }));
+    saveLocal(); renderChat(); publishState(60);
+    toast('오래된 메시지 ' + drop + '개를 정리했습니다 · 최근 ' + keep + '개만 남았습니다', 3400);
+  }
+  function clearChatRoom() {
+    if (!me) { openOnboard(true); return; }
+    if (!doc.chat.length) { toast('이미 비어 있는 회의실입니다'); return; }
+    const n = doc.chat.length;
+    tombstoneChat(doc.chat.map(function (m) { return m.id; }));
+    const t = Date.now();
+    const sys = { id: rid('m'), kind: 'sys', text: (me.name + ' 님이 회의실 대화 ' + n + '개를 비웠습니다'), at: t, rev: t };
+    doc.chat.push(sys);
+    seenChat.add(sys.id);
+    saveLocal(); renderChat(); publishState(60);
+    toast('회의실 대화를 비웠습니다', 3000);
   }
 
   function renderChat() {
@@ -1224,11 +1303,10 @@
       const tag = '@' + replyTo.nick;
       if (String(text).toLowerCase().indexOf(tag.toLowerCase()) < 0) msg.text = tag + ' ' + text;
     }
-    doc.chat.push(msg);
-    doc.chat = doc.chat.slice(-CHAT_MAX);
-    seenChat.add(msg.id);
+    const over = pushChat(msg);
     clearReply();
     saveLocal(); renderChat(); publishState(60);
+    if (over > 0) toast('오래된 메시지 ' + over + '개를 자동 정리했습니다 (최대 ' + CHAT_MAX + '개 보관)', 3400);
     if (mentionsAI(msg.text)) askAI(msg.text, msg);
   }
 
@@ -1346,7 +1424,7 @@
     renderChars(); renderPeople();
     $('#statusInput').value = me.status || '';
     if (first) {
-      doc.chat.push({ id: rid('m'), kind: 'sys', text: (me.name + ' 님이 비서실에 들어왔습니다'), at: Date.now() });
+      doc.chat.push({ id: rid('m'), kind: 'sys', text: (me.name + ' 님이 비서실에 들어왔습니다'), at: Date.now(), rev: Date.now() });
       publishState(80);
     }
     toast(me.name + ' 님 입장! 방 코드 #' + ROOM);
@@ -1499,6 +1577,8 @@
     $('#statusInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); applyStatus(this.value); } });
 
     if ($('#chatLog')) $('#chatLog').addEventListener('click', function (e) {
+      const dm = e.target.closest('[data-delmsg]');
+      if (dm) { e.preventDefault(); deleteChatMsg(dm.dataset.delmsg); return; }
       const rb = e.target.closest('[data-reply]');
       if (rb) { setReply(rb.dataset.reply); return; }
       const rx = e.target.closest('[data-react]');
@@ -1512,6 +1592,23 @@
     });
     const rbCancel = $('#replyCancel');
     if (rbCancel) rbCancel.addEventListener('click', clearReply);
+
+    /* 🧹 글 청소 도구 */
+    const keepBtn = $('#btnKeepRecent');
+    if (keepBtn) keepBtn.addEventListener('click', function () {
+      if (!me) { openOnboard(true); return; }
+      const total = doc.chat.length;
+      if (total <= CHAT_KEEP) { toast('이미 최근 ' + CHAT_KEEP + '개 이하입니다'); return; }
+      if (!window.confirm('회의실 글 ' + total + '개 중 오래된 ' + (total - CHAT_KEEP) + '개를 지우고 최근 ' + CHAT_KEEP + '개만 남길까요?\n지운 글은 다른 피클 화면에서도 사라지고 되돌릴 수 없습니다.')) return;
+      keepRecentChat(CHAT_KEEP);
+    });
+    const clearBtn = $('#btnClearChat');
+    if (clearBtn) clearBtn.addEventListener('click', function () {
+      if (!me) { openOnboard(true); return; }
+      if (!doc.chat.length) { toast('이미 비어 있는 회의실입니다'); return; }
+      if (!window.confirm('회의실 채팅 ' + doc.chat.length + '개를 모두 지울까요?\n모든 피클 화면에서 사라지고 되돌릴 수 없습니다. (📌 안건·💻 일감은 그대로 남습니다)')) return;
+      clearChatRoom();
+    });
 
     const aiBtn = $('#btnAskAi');
     if (aiBtn) aiBtn.addEventListener('click', function () {
@@ -1548,7 +1645,7 @@
       const b = e.target.closest('[data-unpin]'); if (!b) return;
       const pid = b.dataset.unpin;
       doc.pins = doc.pins.filter(function (p) { return p.id !== pid; });
-      doc.del = doc.del || { pins: [], tasks: [] };
+      doc.del = doc.del || { pins: [], tasks: [], chat: [] };
       doc.del.pins = (doc.del.pins || []).concat([{ id: pid, at: Date.now() }]).slice(-200);
       saveLocal(); renderPins(); publishState(60);
     });
@@ -1593,7 +1690,7 @@
       if (dl) {
         const tid = dl.dataset.del;
         doc.tasks = doc.tasks.filter(function (t) { return t.id !== tid; });
-        doc.del = doc.del || { pins: [], tasks: [] };
+        doc.del = doc.del || { pins: [], tasks: [], chat: [] };
         doc.del.tasks = (doc.del.tasks || []).concat([{ id: tid, at: Date.now() }]).slice(-200);
         saveLocal(); renderWork(); publishState(60);
         return;
