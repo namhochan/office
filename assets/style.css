@@ -1033,6 +1033,7 @@ body.is-locked .topbar .topbtns, body.is-locked .topbar .roomchip { opacity: .35
   .chat-input { gap: 6px; padding: 7px 8px; }
   .chat-input .btn { padding: 8px 9px; font-size: 12.5px; }
   .chat-input .btn .cl { display: none; }
+  .chat-input .img-btn { padding: 8px 7px; font-size: 15px; }
   .msg { max-width: 90%; }
   .msg .ava { width: 30px; height: 30px; }
   .msg .text { font-size: 13px; padding: 7px 10px; }

@@ -2364,7 +2364,7 @@
     const bits = [ext, fmtBytes(f.size)];
     const tp = String(f.textPreview || '').trim();
     if (tp) bits.push('🤖 AI가 본문 ' + tp.length.toLocaleString('ko-KR') + '자를 읽습니다');
-    else if (fileKindOf(f) === 'pdf') bits.push('PDF · 미리보기·다운로드');
+    else if (fileKindOf(f) === 'pdf') bits.push('본문 추출 없음 · 미리보기');
     else bits.push('다운로드');
     return bits.map(esc).join(' · ');
   }
@@ -2436,6 +2436,13 @@
       if (foot && tp.length >= FILE_TEXT_MAX) {
         foot.hidden = false;
         foot.textContent = '앞 ' + FILE_TEXT_MAX.toLocaleString('ko-KR') + '자까지 저장했습니다 · 전체 내용은 다운로드해서 보세요';
+      }
+      /* PDF는 본문이 추출됐어도 원본 페이지를 새 창으로 열 수 있게 */
+      if (fileKindOf(f) === 'pdf' && f.dataUrl) {
+        try {
+          fmBlobUrl = await blobUrlOfFile(f);
+          if (openA && fmKey === key) { openA.href = fmBlobUrl; openA.hidden = false; }
+        } catch (e) { /* */ }
       }
       return;
     }
