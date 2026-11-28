@@ -520,7 +520,8 @@
   }
 
   /* ───────────── 개별 경로 원자 쓰기 ───────────── */
-  function fbUrl(p) { return fb.url.replace(/\/+$/, '') + p; }
+  /* 개별 경로 쓰기 — fb.url + /pickleOffice/<방> + '/state/...' */
+  function fbUrl(p) { return fb.url.replace(/\/+$/, '') + '/pickleOffice/' + ROOM + p; }
   function fbPutPath(p, val) {
     if (net.mode !== 'firebase' || !fb.url) return;
     try {
