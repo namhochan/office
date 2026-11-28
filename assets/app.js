@@ -1415,7 +1415,7 @@
     const lines = [];
     (doc.pins || []).slice(-5).forEach(function (p) { lines.push('📌 고정 안건: ' + clipText(p.text, 120)); });
     (doc.chat || []).filter(function (m) { return m && m.kind !== 'sys'; }).slice(-(limit || 14)).forEach(function (m) {
-      lines.push((m.ai ? '🤖 ' : '') + (m.nick || '피클') + ': ' + (m.image ? '📷 사진 ' : '') + clipText(m.text, 220));
+      lines.push((m.ai ? '🤖 ' : '') + (m.nick || '피클') + ': ' + (msgImages(m).length ? '📷 사진' + (msgImages(m).length > 1 ? ' ' + msgImages(m).length + '장' : '') + ' ' : '') + clipText(m.text, 220));
     });
     return lines.join('\n');
   }
@@ -1545,6 +1545,46 @@
     const myNick = me ? nickKeyOf(me.name) : '';
     return !!(myNick && nickKeyOf(m.nick) === myNick);
   }
+  /* 글에 붙은 사진들 — 새 다중 형식(imgs 배열)과 옛 1장 형식(image 문자열)을 모두 읽는다 */
+  function msgImages(m) {
+    if (!m) return [];
+    const arr = [];
+    if (Array.isArray(m.imgs)) {
+      m.imgs.forEach(function (src) { if (src) arr.push(String(src)); });
+    }
+    if (!arr.length && m.image) arr.push(String(m.image));
+    return arr;
+  }
+  function msgImgSize(m, i) {
+    if (!m) return { w: 0, h: 0 };
+    const list = Array.isArray(m.imgSizes) ? m.imgSizes : null;
+    if (list && list[i]) {
+      const s = list[i];
+      if (Array.isArray(s)) return { w: s[0] || 0, h: s[1] || 0 };
+      if (s && (s.w || s.h)) return { w: s.w || 0, h: s.h || 0 };
+    }
+    if (i === 0 && m.imgW) return { w: m.imgW, h: m.imgH || 0 };
+    return { w: 0, h: 0 };
+  }
+  /* 말풍선 사진 HTML — 1장은 크게, 2장 이상은 2~3열 정사각 그리드(9장까지 + 남은 장수) */
+  function galleryHTML(m, pics) {
+    if (!pics || !pics.length) return '';
+    if (pics.length === 1) {
+      return '<button class="bimg" type="button" data-img="' + esc(m.id) + '" data-idx="0" title="사진 크게 보기">' +
+        '<img src="' + esc(pics[0]) + '" alt="회의실 사진" loading="lazy"></button>';
+    }
+    const shown = pics.slice(0, 9);
+    const extra = pics.length - shown.length;
+    const cols = pics.length <= 4 ? 2 : 3;
+    const tiles = shown.map(function (src, i) {
+      const last = (i === shown.length - 1) && extra > 0;
+      return '<button class="bimg' + (last ? ' more' : '') + '" type="button" data-img="' + esc(m.id) + '" data-idx="' + i + '"' +
+        ' title="사진 크게 보기 (' + (i + 1) + '/' + pics.length + ')">' +
+        '<img src="' + esc(src) + '" alt="회의실 사진 ' + (i + 1) + '" loading="lazy">' +
+        (last ? '<span class="more-n">+' + extra + '</span>' : '') + '</button>';
+    }).join('');
+    return '<div class="pic-grid cols' + cols + '">' + tiles + '</div>';
+  }
   function chatMsgHTML(m) {
     const mine = isMyMsg(m);
     if (m.kind === 'sys') return '<div class="msg sys" data-msg="' + esc(m.id) + '"><div class="text">' + esc(m.text) + '</div>' +
@@ -1556,11 +1596,9 @@
       : '';
     const noticed = isNoticeMsg(m);
     const hasText = !!String(m.text || '').trim();
-    /* 사진은 말풍선 안 썸네일로 — 누르면 크게 보기(라이트박스) */
-    const imgHTML = m.image
-      ? '<button class="bimg" type="button" data-img="' + esc(m.id) + '" title="사진 크게 보기">' +
-          '<img src="' + esc(m.image) + '" alt="회의실 사진" loading="lazy"></button>'
-      : '';
+    /* 사진은 말풍선 안 썸네일로 — 여러 장이면 그리드, 누르면 크게 보기(라이트박스) */
+    const pics = msgImages(m);
+    const imgHTML = galleryHTML(m, pics);
     /* 상대 글에만 아바타·닉네임(대표/AI 배지)을 보여 준다 — 카톡처럼 내 글은 말풍선만 */
     const metaBits = [];
     if (!mine) metaBits.push('<b>' + aiMark(m) + crownHTML(m.nick) + esc(m.nick || '피클') + '</b>' + aiPill(m) + rolePill(m.nick));
@@ -1570,7 +1608,7 @@
       '<span class="ava">' + avatarSVG(charParts(m), 34) + '</span>' +
       '<div class="body">' + meta +
         '<div class="bubble-row"><div class="bubble-col">' + q +
-          '<div class="text' + (m.image ? ' has-pic' : '') + (m.image && !hasText ? ' pic' : '') + '">' + imgHTML + (hasText ? hl(m.text) : '') + '</div>' +
+          '<div class="text' + (pics.length ? ' has-pic' : '') + (pics.length && !hasText ? ' pic' : '') + '">' + imgHTML + (hasText ? hl(m.text) : '') + '</div>' +
         '</div><span class="time">' + nowStr(m.at) + '</span></div>' +
       '<div class="msg-tools">' +
         '<button class="rx reply-btn" type="button" data-reply="' + esc(m.id) + '" title="이 글에 답글 달기">' +
@@ -1810,6 +1848,10 @@
     if (!m || m.kind === 'sys') return;
     if (!me) { openOnboard(true); return; }
     replyTo = { id: m.id, nick: m.nick || '피클', by: m.by || '', text: m.text };
+    if (!String(replyTo.text || '').trim() && msgImages(m).length) {
+      const nx = msgImages(m).length;
+      replyTo.text = nx > 1 ? '📷 사진 ' + nx + '장' : '📷 사진';
+    }
     const bar = $('#replyBar');
     if (bar) {
       bar.hidden = false;
@@ -1853,11 +1895,13 @@
   }
 
   /* ───────────── 🖼️ 회의실 사진 첨부 (캔버스로 줄이고 압축해서 Data URL 로) ───────────── */
-  const IMG_MAX_W = 900;              // 가로 최대 900px
-  const IMG_QUALITY = 0.78;           // JPEG 품질
-  const IMG_MAX_BYTES = 250 * 1024;   // 압축 목표 (약 150~250KB)
+  const IMG_MAX_COUNT = 20;           // 한 번에 첨부할 수 있는 최대 사진 수
+  const IMG_MAX_EDGE = 900;           // 긴 변 최대 900px
+  const IMG_QUALITY = 0.75;           // JPEG 시작 품질
+  const IMG_MAX_BYTES = 250 * 1024;   // 한 장일 때 압축 목표
+  const IMG_POOL_BYTES = 1200 * 1024; // 여러 장일 때 전체 목표(장당 예산을 나눠 잡는다)
   const IMG_SRC_MAX = 15 * 1024 * 1024;
-  let pendingImg = null;              // { data, w, h }
+  let pendingImgs = [];               // [{ data, w, h }] — 보내기 전 첨부 대기열(최대 20장)
 
   function readAsDataURL(file) {
     return new Promise(function (res, rej) {
@@ -1875,10 +1919,11 @@
       im.src = src;
     });
   }
-  function drawJpeg(img, maxW, q) {
-    const sw = img.naturalWidth || img.width || maxW;
-    const sh = img.naturalHeight || img.height || maxW;
-    const k = Math.min(1, maxW / sw);
+  function drawJpeg(img, maxEdge, q) {
+    const sw = img.naturalWidth || img.width || maxEdge;
+    const sh = img.naturalHeight || img.height || maxEdge;
+    /* 가로·세로 중 긴 변을 maxEdge 에 맞춘다 (세로 사진도 그대로 커지지 않게) */
+    const k = Math.min(1, maxEdge / Math.max(sw, sh));
     const w = Math.max(1, Math.round(sw * k));
     const h = Math.max(1, Math.round(sh * k));
     const cv = document.createElement('canvas');
@@ -1889,93 +1934,184 @@
     ctx.drawImage(img, 0, 0, w, h);
     return { data: cv.toDataURL('image/jpeg', q), w: w, h: h };
   }
-  /* 가로 900px·품질 0.78 로 시작해 250KB를 넘으면 품질→크기 순으로 더 줄인다 */
-  async function compressChatImage(file) {
+  /* 장수에 따라 한 장당 예산을 나눈다 — 20장이면 장당 약 60KB, 1장이면 기존처럼 여유(250KB) */
+  function imgTargetBytes(n) {
+    if (!n || n <= 1) return IMG_MAX_BYTES;
+    return Math.max(40 * 1024, Math.min(110 * 1024, Math.round(IMG_POOL_BYTES / n)));
+  }
+  /* 긴 변 900px·품질 0.75 로 시작해 목표 용량을 넘으면 품질→크기 순으로 더 줄인다 */
+  async function compressChatImage(file, maxBytes) {
     if (!file || !/^image\//.test(String(file.type || ''))) throw new Error('이미지 파일이 아닙니다');
     if (file.size > IMG_SRC_MAX) throw new Error('사진이 너무 큽니다 (15MB 이하)');
     const src = await readAsDataURL(file);
     const img = await loadImgEl(src);
-    let maxW = IMG_MAX_W, q = IMG_QUALITY;
-    let out = drawJpeg(img, maxW, q);
+    const target = maxBytes || IMG_MAX_BYTES;
+    let edge = IMG_MAX_EDGE, q = IMG_QUALITY;
+    let out = drawJpeg(img, edge, q);
     let guard = 0;
     /* Data URL(base64)은 원본 바이트의 약 1.37버 —— 목표 바이트를 그만큼 여유 있게 본다 */
-    while (out.data.length > IMG_MAX_BYTES * 1.37 && guard++ < 8) {
-      if (q > 0.52) q = Math.max(0.52, Math.round((q - 0.1) * 100) / 100);
-      else maxW = Math.max(320, Math.round(maxW * 0.8));
-      out = drawJpeg(img, maxW, q);
+    while (out.data.length > target * 1.37 && guard++ < 12) {
+      if (q > 0.55) q = Math.max(0.55, Math.round((q - 0.07) * 100) / 100);
+      else edge = Math.max(360, Math.round(edge * 0.85));
+      out = drawJpeg(img, edge, q);
     }
     return out;
   }
   function imgKb(dataUrl) { return Math.max(1, Math.round(String(dataUrl || '').length * 0.75 / 1024)); }
+  function pendingKbTotal() {
+    return pendingImgs.reduce(function (s, p) { return s + imgKb(p.data); }, 0);
+  }
+  /* 입력창 위 미리보기 — 썸네일 그리드 + 개별 ✕ + N / 20장 카운터 */
   function renderAttach() {
-    const bar = $('#attachBar'), thumb = $('#attachThumb'), meta = $('#attachMeta');
+    const bar = $('#attachBar'), grid = $('#attachGrid'), meta = $('#attachMeta'), cnt = $('#attachCount');
     if (!bar) return;
-    bar.hidden = !pendingImg;
-    if (!pendingImg) { if (thumb) thumb.removeAttribute('src'); return; }
-    if (thumb) thumb.src = pendingImg.data;
-    if (meta) meta.textContent = pendingImg.w + ' × ' + pendingImg.h + ' · 약 ' + imgKb(pendingImg.data) + 'KB · 보내기 를 누르면 전송';
+    const n = pendingImgs.length;
+    bar.hidden = n === 0;
+    if (cnt) {
+      cnt.textContent = n + ' / ' + IMG_MAX_COUNT + '장';
+      cnt.classList.toggle('full', n >= IMG_MAX_COUNT);
+    }
+    if (meta) meta.textContent = n ? ('약 ' + pendingKbTotal() + 'KB · 보내기를 누르면 한 말풍선으로 전송') : '';
+    if (!grid) return;
+    const thumbs = pendingImgs.map(function (p, i) {
+      return '<div class="ab-item"><img src="' + esc(p.data) + '" alt="첨부 사진 ' + (i + 1) + '">' +
+        '<button type="button" class="ab-x" data-abx="' + i + '" title="이 사진 빼기" aria-label="' + (i + 1) + '번째 사진 빼기">✕</button></div>';
+    }).join('');
+    const add = n < IMG_MAX_COUNT
+      ? '<button type="button" class="ab-add" data-abadd="1" title="사진 더 고르기" aria-label="사진 더 고르기">＋</button>'
+      : '';
+    grid.innerHTML = thumbs + add;
+    grid.scrollTop = grid.scrollHeight;
   }
   function clearAttach() {
-    pendingImg = null;
+    pendingImgs = [];
     renderAttach();
     const fi = $('#chatImgInput');
     if (fi) fi.value = '';
   }
-  async function attachChatImage(file) {
-    if (!file) return;
+  function removeAttachAt(i) {
+    const k = parseInt(i, 10);
+    if (!(k >= 0) || k >= pendingImgs.length) return;
+    pendingImgs.splice(k, 1);
+    renderAttach();
+  }
+  /* 파일 여러 장을 받아 하나씩 압축해 대기열에 쌓는다 (최대 20장) */
+  async function attachChatImages(files) {
+    if (!files || !files.length) return;
     if (!me) { openOnboard(true); return; }
-    try {
-      toast('🖼️ 사진 줄이는 중…', 1400);
-      const out = await compressChatImage(file);
-      pendingImg = out;
-      renderAttach();
+    const list = Array.prototype.slice.call(files).filter(function (f) {
+      return f && /^image\//.test(String(f.type || ''));
+    });
+    if (!list.length) { toast('🖼️ 이미지 파일만 첨부할 수 있습니다', 3200); return; }
+    const room = IMG_MAX_COUNT - pendingImgs.length;
+    if (room <= 0) {
+      toast('🖼️ 사진은 한 번에 최대 ' + IMG_MAX_COUNT + '장까지입니다 (지금 가득 찼습니다)', 3600);
+      return;
+    }
+    const take = list.slice(0, room);
+    if (list.length > room) {
+      toast('🖼️ 최대 ' + IMG_MAX_COUNT + '장까지만 첨부됩니다 (' + (list.length - room) + '장 제외)', 3800);
+    }
+    const target = imgTargetBytes(Math.min(IMG_MAX_COUNT, pendingImgs.length + take.length));
+    const failed = [];
+    for (let i = 0; i < take.length; i++) {
+      toast('🖼️ 사진 줄이는 중… ' + (i + 1) + '/' + take.length, 2000);
+      try {
+        const out = await compressChatImage(take[i], target);
+        pendingImgs.push(out);
+        renderAttach();
+      } catch (err) {
+        failed.push((err && err.message) || '사진을 첨부하지 못했습니다');
+      }
+    }
+    if (pendingImgs.length) {
+      const msg = '🖼️ 사진 ' + pendingImgs.length + '장 첨부 · 약 ' + pendingKbTotal() + 'KB';
+      toast(failed.length ? msg + ' (' + failed.length + '장 실패: ' + failed[0] + ')' : msg, 2600);
       const ta = $('#chatInput');
       if (ta) ta.focus();
-    } catch (err) {
-      toast('🖼️ ' + (err && err.message ? err.message : '사진을 첨부하지 못했습니다'), 4000);
+    } else if (failed.length) {
+      toast('🖼️ ' + failed[0], 4000);
     }
   }
+  function attachChatImage(file) { return attachChatImages(file ? [file] : []); }
+  /* 붙여넣기: 이미지 여러 장을 한꺼번에 (스크린샷 여러 장 등) */
   function pickImageFromPaste(e) {
     const cd = e && e.clipboardData;
     if (!cd) return false;
     const items = cd.items || [];
+    const files = [];
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       if (it && it.kind === 'file' && /^image\//.test(String(it.type || ''))) {
         const f = it.getAsFile ? it.getAsFile() : null;
-        if (f) { e.preventDefault(); attachChatImage(f); return true; }
+        if (f) files.push(f);
       }
     }
-    return false;
+    if (!files.length) return false;
+    e.preventDefault();
+    attachChatImages(files);
+    return true;
   }
 
-  /* ───────────── 🖼️ 사진 크게 보기 (라이트박스) ───────────── */
-  function openLightbox(id) {
+  /* ───────────── 🖼️ 사진 크게 보기 (라이트박스 · 여러 장 넘기기) ───────────── */
+  let lbList = [], lbIdx = 0, lbMsg = null;
+  function openLightbox(id, idx) {
     const m = findMsg(id);
-    if (!m || !m.image) return;
-    const modal = $('#imgModal'), img = $('#lbImg'), meta = $('#lbMeta');
+    if (!m) return;
+    const pics = msgImages(m);
+    if (!pics.length) return;
+    const modal = $('#imgModal'), img = $('#lbImg');
     if (!modal || !img) return;
-    img.src = m.image;
-    if (meta) meta.textContent = (m.nick || '피클') + ' · ' + nowStr(m.at) + (m.imgW ? ' · ' + m.imgW + '×' + m.imgH : '') + ' · ' + imgKb(m.image) + 'KB';
+    lbMsg = m; lbList = pics;
+    lbIdx = clamp(parseInt(idx, 10) || 0, 0, pics.length - 1);
+    paintLightbox();
     modal.hidden = false;
+  }
+  function paintLightbox() {
+    const img = $('#lbImg'), meta = $('#lbMeta'), cnt = $('#lbCount');
+    if (!img || !lbMsg || !lbList.length) return;
+    img.src = lbList[lbIdx];
+    const sz = msgImgSize(lbMsg, lbIdx);
+    if (meta) {
+      meta.textContent = (lbMsg.nick || '피클') + ' · ' + nowStr(lbMsg.at) +
+        (sz.w ? ' · ' + sz.w + '×' + sz.h : '') + ' · ' + imgKb(lbList[lbIdx]) + 'KB';
+    }
+    if (cnt) cnt.textContent = lbList.length > 1 ? (lbIdx + 1) + ' / ' + lbList.length : '';
+    const many = lbList.length > 1;
+    const prev = $('#btnLbPrev'), next = $('#btnLbNext');
+    if (prev) prev.hidden = !many;
+    if (next) next.hidden = !many;
+  }
+  function lbStep(d) {
+    if (lbList.length < 2) return;
+    lbIdx = (lbIdx + d + lbList.length) % lbList.length;
+    paintLightbox();
   }
   function closeLightbox() {
     const modal = $('#imgModal'), img = $('#lbImg');
     if (modal) modal.hidden = true;
     if (img) img.removeAttribute('src');
+    lbList = []; lbIdx = 0; lbMsg = null;
   }
 
   function sendChat(text) {
     if (!me) return;
     const body = clipTextKeep(text, CHAT_TEXT_MAX);
-    const img = pendingImg;
-    if (!body && !img) return;
+    const imgs = pendingImgs.slice();
+    if (!body && !imgs.length) return;
     const now = Date.now();
     const msg = {
       id: rid('m'), by: clientId, nick: me.name, style: styleOf(me), consonant: me.consonant || '',
       color: me.color, exp: me.exp || 'smile', text: body, at: now, rev: now
     };
-    if (img) { msg.image = img.data; msg.imgW = img.w; msg.imgH = img.h; }
+    if (imgs.length === 1) {
+      msg.image = imgs[0].data; msg.imgW = imgs[0].w; msg.imgH = imgs[0].h;
+    } else if (imgs.length > 1) {
+      msg.imgs = imgs.map(function (p) { return p.data; });
+      msg.imgSizes = imgs.map(function (p) { return [p.w, p.h]; });
+      msg.imgW = imgs[0].w; msg.imgH = imgs[0].h;   // 옛 화면은 첫 장만 크게 보여 준다
+      msg.image = imgs[0].data;
+    }
     if (replyTo) {
       msg.reply = { id: replyTo.id, nick: replyTo.nick, by: replyTo.by, text: clipText(replyTo.text || '📷 사진', 120) };
       const tag = '@' + replyTo.nick;
@@ -2899,7 +3035,7 @@
 
     if ($('#chatLog')) $('#chatLog').addEventListener('click', function (e) {
       const im = e.target.closest('[data-img]');
-      if (im) { e.preventDefault(); openLightbox(im.dataset.img); return; }
+      if (im) { e.preventDefault(); openLightbox(im.dataset.img, im.dataset.idx || 0); return; }
       const dm = e.target.closest('[data-delmsg]');
       if (dm) { e.preventDefault(); deleteChatMsg(dm.dataset.delmsg); return; }
       const nt = e.target.closest('[data-notice]');
@@ -3017,7 +3153,7 @@
       sendChat(q);
     });
 
-    /* 🖼️ 사진 첨부: 파일 선택 · Ctrl+V 붙여넣기 · 미리보기 취소 */
+    /* 🖼️ 사진 첨부: 파일 여러 장 선택 · Ctrl+V 붙여넣기 · 끌어다 놓기 · 미리보기 관리 (최대 20장) */
     const pickBtn = $('#btnPickImg');
     if (pickBtn) pickBtn.addEventListener('click', function () {
       if (!me) { openOnboard(true); return; }
@@ -3026,16 +3162,73 @@
     });
     const imgInput = $('#chatImgInput');
     if (imgInput) imgInput.addEventListener('change', function () {
-      const f = imgInput.files && imgInput.files[0];
-      if (f) attachChatImage(f);
-      imgInput.value = '';
+      const files = imgInput.files ? Array.prototype.slice.call(imgInput.files) : [];
+      if (files.length) attachChatImages(files);
+      imgInput.value = '';            // 같은 사진을 다시 골라도 첨부되게
     });
-    const attachX = $('#attachCancel');
-    if (attachX) attachX.addEventListener('click', clearAttach);
+    const abar = $('#attachBar');
+    if (abar) {
+      abar.addEventListener('click', function (e) {
+        const x = e.target.closest('[data-abx]');
+        if (x) { e.preventDefault(); removeAttachAt(x.dataset.abx); return; }
+        const add = e.target.closest('[data-abadd], #attachMore');
+        if (add) {
+          e.preventDefault();
+          if (!me) { openOnboard(true); return; }
+          const fi = $('#chatImgInput');
+          if (fi) fi.click();
+          return;
+        }
+        const all = e.target.closest('#attachClearAll, #attachCancel');
+        if (all) { e.preventDefault(); clearAttach(); }
+      });
+    }
+    /* 끌어다 놓기 — 회의실 화면 어디에 떨어뜨려도 첨부 대기열에 쌓인다 */
+    const dropZone = $('#view-meeting');
+    if (dropZone) {
+      const hasFiles = function (e) {
+        const dt = e && e.dataTransfer;
+        if (!dt) return false;
+        const types = dt.types ? Array.prototype.slice.call(dt.types) : [];
+        return types.indexOf('Files') >= 0;
+      };
+      dropZone.addEventListener('dragenter', function (e) {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        dropZone.classList.add('is-dragover');
+      });
+      dropZone.addEventListener('dragover', function (e) {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        dropZone.classList.add('is-dragover');
+      });
+      dropZone.addEventListener('dragleave', function (e) {
+        if (e.target === dropZone || !dropZone.contains(e.relatedTarget)) dropZone.classList.remove('is-dragover');
+      });
+      dropZone.addEventListener('drop', function (e) {
+        dropZone.classList.remove('is-dragover');
+        const dt = e.dataTransfer;
+        if (!dt || !dt.files || !dt.files.length) return;
+        e.preventDefault();
+        attachChatImages(Array.prototype.slice.call(dt.files));
+      });
+    }
     const lbClose = $('#btnLbClose');
     if (lbClose) lbClose.addEventListener('click', closeLightbox);
+    const lbPrev = $('#btnLbPrev');
+    if (lbPrev) lbPrev.addEventListener('click', function () { lbStep(-1); });
+    const lbNext = $('#btnLbNext');
+    if (lbNext) lbNext.addEventListener('click', function () { lbStep(1); });
     const lb = $('#imgModal');
     if (lb) lb.addEventListener('click', function (e) { if (e.target === lb) closeLightbox(); });
+    /* 라이트박스가 열려 있으면 ← → 로 사진을 넘긴다 */
+    document.addEventListener('keydown', function (e) {
+      const m = $('#imgModal');
+      if (!m || m.hidden) return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); lbStep(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); lbStep(1); }
+    });
     document.addEventListener('paste', function (e) {
       const vm = $('#view-meeting');
       if (!vm || !vm.classList.contains('is-active')) return;
@@ -3070,7 +3263,7 @@
         if (softKeyboard()) return;                         // 모바일은 Enter = 줄바꿈, 전송은 버튼
         e.preventDefault();
         const v = chatValue();
-        if (!v && !pendingImg) return;
+        if (!v && !pendingImgs.length) return;
         if (!me) { openOnboard(true); return; }
         clearChatInput();
         sendChat(v);
@@ -3081,7 +3274,7 @@
     $('#chatForm').addEventListener('submit', function (e) {
       e.preventDefault();
       const v = chatValue();
-      if (!v && !pendingImg) return;
+      if (!v && !pendingImgs.length) return;
       if (!me) { openOnboard(true); return; }
       clearChatInput();
       sendChat(v);
