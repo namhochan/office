@@ -884,6 +884,9 @@ body.is-locked .topbar .topbtns, body.is-locked .topbar .roomchip { opacity: .35
   .chat-clean::-webkit-scrollbar { display: none; }
   .chat-input .char-count { display: none; }
   .chat-input textarea { padding: 9px 11px; }
+  .chat-input { gap: 6px; padding: 7px 8px; }
+  .chat-input .btn { padding: 8px 9px; font-size: 12.5px; }
+  .chat-input .btn .cl { display: none; }
   .msg { max-width: 90%; }
   .msg .ava { width: 30px; height: 30px; }
   .msg .text { font-size: 13px; padding: 7px 10px; }
