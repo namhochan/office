@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261128z4">
+<link rel="stylesheet" href="assets/style.css?v=20261128z5">
 </head>
 <body>
 
@@ -248,7 +248,17 @@
           <span class="rb-body"><b id="replyWho">상대 님의 글</b><span class="rb-txt" id="replyWhat"></span></span>
           <button type="button" class="rb-x" id="replyCancel" aria-label="답글 취소">✕</button>
         </div>
+        <div class="attach-bar" id="attachBar" hidden>
+          <div class="ab-thumb"><img id="attachThumb" alt="첨부한 사진 미리보기"></div>
+          <div class="ab-body">
+            <b>📷 사진 첨부</b>
+            <span class="ab-meta" id="attachMeta"></span>
+          </div>
+          <button type="button" class="rb-x" id="attachCancel" title="첨부 취소" aria-label="첨부 취소">✕</button>
+        </div>
         <form class="chat-input" id="chatForm">
+          <input type="file" id="chatImgInput" accept="image/*" hidden>
+          <button class="btn img-btn" type="button" id="btnPickImg" title="사진 첨부 (Ctrl+V 붙여넣기도 됩니다)" aria-label="사진 첨부">🖼️</button>
           <div class="chat-field">
             <textarea id="chatInput" rows="1" maxlength="2000" enterkeyhint="enter"
                       placeholder="메시지를 입력하세요 · Enter 전송 / Shift+Enter 줄바꿈 (@자비스 로 AI 호출)"
@@ -485,7 +495,9 @@ pickle-office/v1/&lt;방&gt;/sync   # {"from":"&lt;id&gt;"} → 각 피클이 �
       <pre>{"v":1,"chat":[{"id":"m_1","by":"c1","nick":"세라",
   "text":"@한땀 확인했어요","at":1730000000000}],
  "pins":[],"tasks":[],"roster":[{"id":"c1","name":"세라","lastAt":1730000000000}],
- "del":{"pins":[],"tasks":[]},"ts":1730000000000}</pre>
+ "del":{"pins":[],"tasks":[]},"ts":1730000000000}
+// 🖼️ 사진을 붙인 글은 image(Data URL)·imgW·imgH 가 함께 저장됩니다
+//   {"id":"m_2","nick":"세라","text":"","image":"data:image/jpeg;base64,…","imgW":900,"imgH":900}</pre>
       <h3>Firebase RTDB (REST) — 글 1건 단위 원자 쓰기</h3>
       <pre>PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/chatMap/&lt;메시지ID&gt;.json
 PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/rosterMap/&lt;닉네임&gt;.json
@@ -505,6 +517,17 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
 </div>
 
 <div class="notif-stack" id="notifStack" aria-live="polite" aria-label="실시간 알림"></div>
+
+<!-- ───────────── 🖼️ 사진 크게 보기 (라이트박스) ───────────── -->
+<div class="modal lightbox" id="imgModal" hidden>
+  <div class="lb-box">
+    <img id="lbImg" alt="회의실 사진 크게 보기">
+    <div class="lb-bar">
+      <span id="lbMeta"></span>
+      <button class="btn" type="button" id="btnLbClose">닫기 ✕</button>
+    </div>
+  </div>
+</div>
 <div class="toast" id="toast" hidden></div>
 
 <!-- ───────────── 🔒 방 잠금 화면 ───────────── -->
@@ -588,7 +611,7 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
 </div>
 
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/avatar.js?v=20261128z4"></script>
-<script src="assets/app.js?v=20261128z4"></script>
+<script src="assets/avatar.js?v=20261128z5"></script>
+<script src="assets/app.js?v=20261128z5"></script>
 </body>
 </html>

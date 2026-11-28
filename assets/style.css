@@ -395,12 +395,51 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus, textarea:f
 .msg.sys .msg-del { align-self: center; }
 @media (hover: none) { .msg-del { opacity: 1; } }
 
+/* 말풍선 안의 사진 썸네일 */
+.msg .bimg {
+  display: block; padding: 0; margin: 0; border: none; background: none;
+  width: 220px; max-width: 100%; cursor: zoom-in; border-radius: 12px; overflow: hidden;
+}
+.msg .bimg img { display: block; width: 100%; height: auto; border-radius: 12px; background: #f2f5f8; }
+.msg .bimg:hover img { filter: brightness(1.04); }
+.msg .bimg + * { margin-top: 5px; }
+.msg .text.pic { padding: 4px; background: #fff; }
+.msg.mine .text.pic { background: #FEE500; }
+@media (max-width: 720px) { .msg .bimg { width: 168px; } }
+
+/* 🖼️ 크게 보기 */
+.lightbox { background: rgba(14, 21, 28, .82); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; z-index: 110; }
+.lb-box { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 100%; max-height: 100%; }
+.lb-box img {
+  max-width: min(920px, 94vw); max-height: 78vh; border-radius: 14px;
+  background: #fff; box-shadow: 0 14px 44px rgba(0, 0, 0, .5);
+}
+.lb-bar { display: flex; align-items: center; gap: 12px; color: #eaf1f8; font-size: 12px; }
+.lb-bar .btn { background: #fffdf7; }
+
 .reply-bar {
   display: flex; align-items: center; gap: 8px;
   padding: 7px 12px; background: #f7f3ff; border-top: 2px dashed var(--brand-2);
   font-size: 11.5px; color: var(--ink-2);
 }
 .reply-bar[hidden] { display: none; }
+
+/* 🖼️ 사진 첨부 미리보기 */
+.attach-bar {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 12px; background: #eef6ff; border-top: 2px dashed #b9d4f0;
+  font-size: 11.5px; color: #3d5570;
+}
+.attach-bar[hidden] { display: none; }
+.attach-bar .ab-thumb {
+  flex: none; width: 44px; height: 44px; border-radius: 10px; overflow: hidden;
+  background: #fff; border: 2px solid #cfe1f4;
+}
+.attach-bar .ab-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach-bar .ab-body { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.attach-bar .ab-body b { color: #2d6098; }
+.attach-bar .ab-meta { font-size: 11px; color: #6b8098; }
+.img-btn { padding: 8px 10px; font-size: 16px; line-height: 1; flex: none; }
 .reply-bar .rb-ico { flex: none; }
 .reply-bar .rb-body { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 6px; }
 .reply-bar .rb-body b { flex: none; color: var(--brand); }
