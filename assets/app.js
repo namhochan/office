@@ -1418,6 +1418,12 @@
     const t = Date.now();
     const onlineAll = [];
     roster.forEach(function (p) { if (p && p.id && t - (p.at || 0) < PRESENCE_TTL) onlineAll.push(p); });
+    /* 내 캐릭터는 항상 '접속 중' — 연결이 잠깐 끊겨 내 기록이 빠져도 내 화면에서 흐려지지 않게 */
+    if (me) {
+      const mine = Object.assign(myPresence(), { at: t + 1 });
+      const mi = onlineAll.findIndex(function (p) { return p.id === clientId; });
+      if (mi >= 0) onlineAll[mi] = mine; else onlineAll.push(mine);
+    }
     const online = dedupeNick(onlineAll, 'at');
     const onlineIds = new Set(online.map(function (p) { return p.id; }));
     const onlineNicks = new Set(online.map(function (p) { return nickKeyOf(p.name); }));
