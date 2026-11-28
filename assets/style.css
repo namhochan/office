@@ -161,34 +161,66 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 clamp(12px, 3vw, 28px) 40px
 
 .office-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; align-items: start; }
 
-/* ── 오피스 맵 ─────────────────────────────── */
+/* ── 오피스 맵 (3D 파스텔 아이소메트릭) ───────────── */
 .mapwrap {
-  position: relative; width: 100%; aspect-ratio: 1000 / 620;
-  border-radius: 16px; overflow: hidden; background: #fffdf7;
+  position: relative; width: 100%; aspect-ratio: 1 / 1;   /* 배경 이미지와 같은 정사각 비율 → 어느 화면에서도 좌표 일치 */
+  border-radius: 16px; overflow: hidden; background: #fdf6f2;
   touch-action: manipulation;
 }
-#officeMap { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-#officeMap .room-label { font-family: "Galmuri11", sans-serif; font-size: 19px; font-weight: 700; fill: #9a8f7c; }
-#officeMap .room rect:first-child { transition: fill .15s; }
+.map-bg {
+  position: absolute; inset: 0;
+  background: #fdf6f2 url("office-bg-pastel.webp") center center / 100% 100% no-repeat;
+}
+.mapwrap::after {
+  content: ""; position: absolute; inset: 0; border-radius: 16px; pointer-events: none;
+  box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.6), inset 0 -18px 34px rgba(226,170,190,.10);
+}
+.map-zones { position: absolute; inset: 0; pointer-events: none; }
+.zone-badge {
+  position: absolute; left: var(--zx); top: var(--zy); transform: translate(-50%, -50%);
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 9px 3px 7px; border-radius: 999px; pointer-events: auto; cursor: pointer;
+  font-family: inherit; font-size: 11px; font-weight: 800; line-height: 1.5; color: #6f5c66;
+  background: rgba(255, 255, 255, .66); border: 1.5px solid rgba(255, 255, 255, .95);
+  -webkit-backdrop-filter: blur(6px) saturate(1.1); backdrop-filter: blur(6px) saturate(1.1);
+  box-shadow: 0 3px 10px rgba(184, 140, 158, .22), 0 1px 0 rgba(255,255,255,.9) inset;
+  transition: transform .16s ease, background .16s ease, box-shadow .16s ease;
+  white-space: nowrap;
+}
+.zone-badge b { font-weight: 800; letter-spacing: -.2px; }
+.zone-badge:hover, .zone-badge:focus-visible {
+  background: rgba(255, 255, 255, .9); transform: translate(-50%, -50%) scale(1.06);
+  box-shadow: 0 5px 14px rgba(184, 140, 158, .3); outline: none;
+}
+.zone-badge.boss { color: #8a5a2c; background: rgba(255, 250, 236, .74); }
+.zone-badge.boss:hover { background: rgba(255, 250, 236, .95); }
 .chars { position: absolute; inset: 0; pointer-events: none; }
 
 .ch {
-  position: absolute; width: clamp(46px, 7.4%, 88px); aspect-ratio: 1 / 1;
-  margin-left: calc(clamp(46px, 7.4%, 88px) / -2); margin-top: calc(clamp(46px, 7.4%, 88px) / -2);
+  --cs: clamp(40px, 6.4%, 74px);
+  position: absolute; width: var(--cs); aspect-ratio: 1 / 1;
+  margin-left: calc(var(--cs) / -2); margin-top: calc(var(--cs) / -2);
   transform: translate3d(0,0,0);
   transition: left .9s cubic-bezier(.33,.02,.2,1), top .9s cubic-bezier(.33,.02,.2,1);
   pointer-events: auto; cursor: pointer;
-  filter: drop-shadow(0 6px 4px rgba(150,130,95,.20));
+  filter: drop-shadow(0 4px 3px rgba(150,120,135,.18));
+}
+/* 부드러운 바닥 그림자 */
+.ch::before {
+  content: ""; position: absolute; left: 50%; bottom: 4%;
+  width: 66%; height: 15%; transform: translateX(-50%);
+  border-radius: 50%; background: radial-gradient(closest-side, rgba(126,90,110,.30), rgba(126,90,110,0) 78%);
+  pointer-events: none;
 }
 .ch.me { z-index: 6; }
 .ch.is-moving svg { animation: bob .28s infinite alternate ease-in-out; }
 @keyframes bob { from { transform: translateY(0) } to { transform: translateY(-3px) } }
 .ch svg { width: 100%; height: 100%; display: block; }
 .ch .bubble {
-  position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -2px);
-  background: #fff; border: 2.5px solid #e6d8bf; border-radius: 12px;
-  padding: 3px 8px; font-size: 11px; font-weight: 700; white-space: nowrap;
-  color: var(--ink); box-shadow: 0 2px 0 rgba(201,185,155,.35);
+  position: absolute; left: 50%; bottom: calc(100% + var(--bo, 0px)); transform: translate(-50%, -2px);
+  background: #fff; border: 2px solid #ffd9e4; border-radius: 12px;
+  padding: 3px 8px; font-size: 10.5px; font-weight: 800; white-space: nowrap;
+  color: #5d4b57; box-shadow: 0 2px 6px rgba(184,140,158,.18);
   max-width: 148px; overflow: hidden; text-overflow: ellipsis;
 }
 .ch .bubble::after {
@@ -196,15 +228,25 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 clamp(12px, 3vw, 28px) 40px
   border: 5px solid transparent; border-top-color: #fff;
 }
 .ch .nametag {
-  position: absolute; left: 50%; top: 100%; transform: translate(-50%, 2px);
-  font-size: 10.5px; font-weight: 700; color: #fff; background: rgba(58,50,38,.72);
-  padding: 1px 7px; border-radius: 999px; white-space: nowrap;
+  position: absolute; left: 50%; top: 100%; transform: translate(-50%, 1px);
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 10px; font-weight: 800; color: #5d4b57;
+  background: rgba(255,255,255,.93); border: 1.5px solid #ffd9e4; border-radius: 999px;
+  padding: 0 7px 0 5px; white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(184,140,158,.20);
 }
+.ch .nametag .on-dot {
+  width: 6px; height: 6px; flex: none; border-radius: 50%; background: #46c471;
+  box-shadow: 0 0 0 2px rgba(70,196,113,.16);
+}
+.ch.boss .nametag { border-color: #ffcf6e; background: linear-gradient(#fffdf4, #fff3d6); color: #7a5420; }
+.ch.ai .nametag .on-dot { background: #31b0e8; box-shadow: 0 0 0 2px rgba(49,176,232,.16); }
+.ch.off .nametag .on-dot { background: #bcb1a6; box-shadow: none; }
 
 /* 👑 대표 왕관 */
 .ch .crown {
   position: absolute; left: 50%; top: 2%; transform: translateX(-50%) rotate(-8deg);
-  font-size: clamp(12px, 1.5vw, 18px); line-height: 1; pointer-events: none; z-index: 7;
+  font-size: clamp(11px, 1.4vw, 16px); line-height: 1; pointer-events: none; z-index: 7;
   filter: drop-shadow(0 1px 1px rgba(120, 90, 20, .35));
   animation: crownbob 2.6s ease-in-out infinite;
 }
@@ -215,7 +257,7 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 clamp(12px, 3vw, 28px) 40px
 .role-pill.ai { background: linear-gradient(#e8f7ff, #cdeeff); border-color: #9fd8f2; color: #12658c; }
 .ch .nametag .ai-mini { filter: none; }
 .ch.ai .bubble { border-color: #a9dcf3; }
-.ch.ai .nametag { background: rgba(18, 101, 140, .82); }
+.ch.ai .nametag { background: linear-gradient(#f4fcff, #e2f4ff); border-color: #a9dcf3; color: #12658c; }
 .role-pill {
   display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 999px;
   font-size: 9.5px; font-weight: 700; color: #7a5200;
@@ -224,14 +266,14 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 clamp(12px, 3vw, 28px) 40px
 }
 
 /* 오프라인(최근 다녀간) 피클 */
-.ch.off { opacity: .6; }
+.ch.off { opacity: .62; }
 .ch.off svg { filter: grayscale(.75); }
-.ch.off .nametag { background: rgba(140, 128, 106, .68); }
+.ch.off .nametag { background: rgba(250, 246, 240, .94); border-color: #e8dfd3; color: #8b8078; }
 .ch.off .bubble { color: var(--ink-2); border-color: #e4ddcf; background: #fbf8f1; box-shadow: none; }
 
 /* 방금 온 채팅 요약 말풍선 */
 .ch .say {
-  position: absolute; left: 50%; bottom: calc(100% + 26px); transform: translate(-50%, 0);
+  position: absolute; left: 50%; bottom: calc(100% + 26px + var(--bo, 0px)); transform: translate(-50%, 0);
   width: max-content; max-width: min(190px, 52vw);
   background: #fffef7; border: 2.5px solid var(--brand-2); border-radius: 12px;
   padding: 4px 9px; font-size: 11.5px; font-weight: 700; color: var(--ink);
@@ -1012,7 +1054,9 @@ body.is-locked .topbar .topbtns, body.is-locked .topbar .roomchip { opacity: .35
   .map-card { padding: 10px; }
   .map-head .hint { display: none; }
   .ch .bubble { font-size: clamp(8.5px, 1.6vw, 10px); padding: 2px 6px; max-width: 110px; border-width: 2px; }
-  .ch .nametag { font-size: 9px; }
+  .ch .nametag { font-size: 9px; padding: 0 6px 0 4px; gap: 3px; }
+  .ch .nametag .on-dot { width: 5px; height: 5px; }
+  .zone-badge { font-size: 9.5px; padding: 2px 7px 2px 5px; gap: 3px; border-width: 1.2px; }
   .board { grid-template-columns: 1fr; }
   .column { min-height: 90px; }
   .work-head { border-radius: 16px; }

@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261129z16">
+<link rel="stylesheet" href="assets/style.css?v=20261129z17d1">
 </head>
 <body>
 
@@ -52,104 +52,20 @@
       <div class="map-card">
         <div class="map-head">
           <h2>오피스 맵</h2>
-          <p class="hint">맵을 누르면 내 캐릭터가 그 자리로 걸어갑니다 · 머리 위 말풍선은 실시간 상태 · 흐릿한 캐릭터는 자리비움</p>
+          <p class="hint">맵이나 구역 배지를 누르면 그 구역 좌석으로 걸어갑니다 · 머리 위 말풍선은 실시간 상태 · 흐릿한 캐릭터는 자리비움</p>
         </div>
         <div class="mapwrap" id="mapwrap">
-          <svg id="officeMap" viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid meet" aria-label="2D 오피스 맵">
-            <defs>
-              <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
-                <circle cx="2" cy="2" r="1.4" fill="#e6dcc9"/>
-              </pattern>
-              <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0" stop-color="#fffdf7"/><stop offset="1" stop-color="#f7efdf"/>
-              </linearGradient>
-              <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
-                <feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#c9b99b" flood-opacity="0.45"/>
-              </filter>
-            </defs>
-
-            <rect x="0" y="0" width="1000" height="620" rx="26" fill="url(#floor)"/>
-            <rect x="0" y="0" width="1000" height="620" rx="26" fill="url(#dots)" opacity="0.55"/>
-
-            <!-- 회의실 -->
-            <g class="room" data-room="meeting">
-              <rect x="34" y="34" width="392" height="266" rx="20" fill="#eef3ff" stroke="#c9d7f7" stroke-width="4"/>
-              <text class="room-label" x="58" y="72">회의실</text>
-              <rect x="60" y="86" width="120" height="46" rx="8" fill="#ffffff" stroke="#c9d7f7" stroke-width="3"/>
-              <line x1="70" y1="100" x2="150" y2="100" stroke="#dbe4f8" stroke-width="4" stroke-linecap="round"/>
-              <line x1="70" y1="112" x2="130" y2="112" stroke="#dbe4f8" stroke-width="4" stroke-linecap="round"/>
-              <ellipse cx="236" cy="206" rx="104" ry="54" fill="#ffffff" stroke="#c9d7f7" stroke-width="4"/>
-              <ellipse cx="236" cy="206" rx="76" ry="34" fill="#f2f6ff"/>
-              <g fill="#dfe8fb">
-                <rect x="176" y="140" width="34" height="18" rx="8"/><rect x="222" y="134" width="34" height="18" rx="8"/><rect x="268" y="140" width="34" height="18" rx="8"/>
-                <rect x="176" y="254" width="34" height="18" rx="8"/><rect x="222" y="260" width="34" height="18" rx="8"/><rect x="268" y="254" width="34" height="18" rx="8"/>
-              </g>
-              <rect x="330" y="250" width="70" height="30" rx="8" fill="#dff0d8" stroke="#bfe0b0" stroke-width="3"/>
-              <text x="365" y="270" text-anchor="middle" font-size="15" fill="#6b8f5a">화분</text>
-            </g>
-
-            <!-- 작업실 -->
-            <g class="room" data-room="work">
-              <rect x="444" y="34" width="522" height="266" rx="20" fill="#fff6e9" stroke="#f2ddb6" stroke-width="4"/>
-              <text class="room-label" x="468" y="72">작업실</text>
-              <g>
-                <rect x="494" y="96" width="150" height="60" rx="10" fill="#ffffff" stroke="#f2ddb6" stroke-width="3"/>
-                <rect x="514" y="108" width="66" height="38" rx="6" fill="#e9f4ff" stroke="#cfe6fb" stroke-width="3"/>
-                <rect x="596" y="118" width="34" height="24" rx="5" fill="#ffe8d0"/>
-                <rect x="500" y="156" width="138" height="10" rx="5" fill="#f6e6c9"/>
-                <rect x="678" y="96" width="150" height="60" rx="10" fill="#ffffff" stroke="#f2ddb6" stroke-width="3"/>
-                <rect x="698" y="108" width="66" height="38" rx="6" fill="#e9f4ff" stroke="#cfe6fb" stroke-width="3"/>
-                <rect x="780" y="118" width="34" height="24" rx="5" fill="#ffe8d0"/>
-                <rect x="684" y="156" width="138" height="10" rx="5" fill="#f6e6c9"/>
-                <rect x="494" y="196" width="150" height="60" rx="10" fill="#ffffff" stroke="#f2ddb6" stroke-width="3"/>
-                <rect x="514" y="208" width="66" height="38" rx="6" fill="#e9f4ff" stroke="#cfe6fb" stroke-width="3"/>
-                <rect x="596" y="218" width="34" height="24" rx="5" fill="#ffe8d0"/>
-                <rect x="500" y="256" width="138" height="10" rx="5" fill="#f6e6c9"/>
-                <rect x="678" y="196" width="150" height="60" rx="10" fill="#ffffff" stroke="#f2ddb6" stroke-width="3"/>
-                <rect x="698" y="208" width="66" height="38" rx="6" fill="#e9f4ff" stroke="#cfe6fb" stroke-width="3"/>
-                <rect x="780" y="218" width="34" height="24" rx="5" fill="#ffe8d0"/>
-                <rect x="684" y="256" width="138" height="10" rx="5" fill="#f6e6c9"/>
-              </g>
-              <rect x="868" y="96" width="80" height="160" rx="12" fill="#fff" stroke="#f2ddb6" stroke-width="3"/>
-              <line x1="884" y1="120" x2="932" y2="120" stroke="#f0dfc2" stroke-width="6" stroke-linecap="round"/>
-              <line x1="884" y1="140" x2="932" y2="140" stroke="#f0dfc2" stroke-width="6" stroke-linecap="round"/>
-              <line x1="884" y1="160" x2="932" y2="160" stroke="#f0dfc2" stroke-width="6" stroke-linecap="round"/>
-              <line x1="884" y1="180" x2="932" y2="180" stroke="#f0dfc2" stroke-width="6" stroke-linecap="round"/>
-              <line x1="884" y1="200" x2="932" y2="200" stroke="#f0dfc2" stroke-width="6" stroke-linecap="round"/>
-            </g>
-
-            <!-- 휴게존 -->
-            <g class="room" data-room="lounge">
-              <rect x="34" y="322" width="932" height="264" rx="20" fill="#f1fbf3" stroke="#c9e8cf" stroke-width="4"/>
-              <text class="room-label" x="58" y="360">휴게존</text>
-              <rect x="70" y="404" width="180" height="58" rx="18" fill="#ffffff" stroke="#c9e8cf" stroke-width="4"/>
-              <rect x="70" y="380" width="52" height="34" rx="12" fill="#e6f7ea"/>
-              <rect x="198" y="380" width="52" height="34" rx="12" fill="#e6f7ea"/>
-              <rect x="120" y="474" width="150" height="46" rx="12" fill="#ffffff" stroke="#c9e8cf" stroke-width="3"/>
-              <circle cx="152" cy="497" r="12" fill="#ffe1b3"/>
-              <rect x="178" y="490" width="34" height="14" rx="4" fill="#ffd9d9"/>
-              <rect x="300" y="380" width="120" height="150" rx="14" fill="#ffffff" stroke="#c9e8cf" stroke-width="3"/>
-              <circle cx="330" cy="412" r="12" fill="#e9f4ff"/><circle cx="330" cy="448" r="12" fill="#fff2d6"/><circle cx="330" cy="484" r="12" fill="#ffe4ef"/>
-              <line x1="352" y1="400" x2="406" y2="400" stroke="#eef6f0" stroke-width="8" stroke-linecap="round"/>
-              <line x1="352" y1="436" x2="406" y2="436" stroke="#eef6f0" stroke-width="8" stroke-linecap="round"/>
-              <line x1="352" y1="472" x2="406" y2="472" stroke="#eef6f0" stroke-width="8" stroke-linecap="round"/>
-              <ellipse cx="560" cy="500" rx="120" ry="46" fill="#ffffff" stroke="#c9e8cf" stroke-width="4"/>
-              <ellipse cx="560" cy="500" rx="80" ry="26" fill="#f4fbf5"/>
-              <g fill="#dff2e2"><circle cx="470" cy="404" r="16"/><circle cx="650" cy="404" r="16"/></g>
-              <g>
-                <rect x="748" y="392" width="66" height="86" rx="10" fill="#ffffff" stroke="#c9e8cf" stroke-width="3"/>
-                <path d="M760 392 q20 -34 42 0" fill="#bfe6c5"/>
-                <path d="M756 392 q26 -52 54 0" fill="#a8dcb0" opacity="0.8"/>
-                <rect x="846" y="392" width="66" height="86" rx="10" fill="#ffffff" stroke="#c9e8cf" stroke-width="3"/>
-                <path d="M858 392 q20 -34 42 0" fill="#bfe6c5"/>
-                <path d="M854 392 q26 -52 54 0" fill="#a8dcb0" opacity="0.8"/>
-              </g>
-              <text x="560" y="566" text-anchor="middle" font-size="15" fill="#8fae95">커피 한 잔 하고 다시 합시다</text>
-            </g>
-
-            <rect x="0.5" y="0.5" width="999" height="619" rx="26" fill="none" stroke="#e8dcc6" stroke-width="3"/>
-            <g id="mapRipple"></g>
-          </svg>
+          <div class="map-bg" aria-hidden="true"></div>
+          <div class="map-zones" id="mapZones">
+            <button class="zone-badge" type="button" data-zone="meeting" style="--zx:28.4%;--zy:42.6%"
+                    title="유리 회의실 — 누르면 내 캐릭터가 회의실 좌석으로 갑니다"><span aria-hidden="true">💬</span><b>회의실</b></button>
+            <button class="zone-badge boss" type="button" data-zone="boss" style="--zx:65.4%;--zy:41.4%"
+                    title="대표실 — 누르면 내 캐릭터가 대표실 좌석으로 갑니다"><span aria-hidden="true">👑</span><b>대표실</b></button>
+            <button class="zone-badge" type="button" data-zone="work" style="--zx:24.4%;--zy:46.6%"
+                    title="작업실 — 누르면 내 캐릭터가 작업실 책상 자리로 갑니다"><span aria-hidden="true">💻</span><b>작업실</b></button>
+            <button class="zone-badge" type="button" data-zone="lounge" style="--zx:58.6%;--zy:80.8%"
+                    title="라운지 — 누르면 내 캐릭터가 소파 자리로 갑니다"><span aria-hidden="true">☕</span><b>라운지</b></button>
+          </div>
           <div class="chars" id="chars"></div>
         </div>
       </div>
@@ -192,7 +108,7 @@
     <div class="meet-map" id="meetMap" hidden>
       <div class="mm-head">
         <b>🗺️ 오피스 맵</b>
-        <span class="hint mm-hint">맵을 누르면 내 캐릭터가 그 자리로 걸어갑니다</span>
+        <span class="hint mm-hint">맵을 누르면 내 캐릭터가 그 구역 좌석으로 걸어갑니다</span>
         <button class="btn btn-ghost mm-fold" type="button" id="btnMeetMapFold">접기 ✕</button>
       </div>
       <div class="mm-slot" id="meetMapSlot"></div>
@@ -820,7 +736,7 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
 </div>
 
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/avatar.js?v=20261129z16"></script>
-<script src="assets/app.js?v=20261129z16"></script>
+<script src="assets/avatar.js?v=20261129z17d1"></script>
+<script src="assets/app.js?v=20261129z17d1"></script>
 </body>
 </html>

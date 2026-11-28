@@ -23,8 +23,9 @@
   const DEFAULT_PROFILE = { name: '세라', style: PA.DEFAULT_STYLE, color: '#7C5CFF', exp: 'smile', status: '자동 발행 중' };
   const AREA_LABEL = {
     meeting: '회의실 · 회의 중',
+    boss: '대표실 · 대표 중',
     work: '작업실 · 작업 중',
-    lounge: '휴게존 · 쉬는 중'
+    lounge: '라운지 · 쉬는 중'
   };
   const BROKERS = [
     { label: 'EMQX', url: 'wss://broker.emqx.io:8084/mqtt' },
@@ -1143,6 +1144,7 @@
       color: me.color,
       exp: me.exp,
       x: me.x, y: me.y, area: me.area || areaOf(me.x, me.y),
+      seat: me.seat || '',
       status: me.status || '',
       at: Date.now()
     };
@@ -1163,6 +1165,7 @@
       color: p.color || '#7C5CFF', exp: p.exp || 'smile', ai: !!p.ai,
       x: typeof p.x === 'number' ? p.x : null, y: typeof p.y === 'number' ? p.y : null,
       area: p.area || (typeof p.x === 'number' ? areaOf(p.x, p.y) : ''),
+      seat: p.seat || '',
       status: p.status || '', key: p.key || '', lastAt: p.lastAt || p.at || Date.now()
     };
     doc.roster = Array.isArray(doc.roster) ? doc.roster : [];
@@ -1204,6 +1207,7 @@
     const rec = {
       id: clientId, name: me.name, style: styleOf(me), consonant: me.consonant || '', color: me.color,
       exp: me.exp || 'smile', x: me.x, y: me.y, area: me.area || areaOf(me.x, me.y),
+      seat: me.seat || '',
       status: me.status || '', ai: false, key: key, lastAt: t
     };
     fbPutPath('/state/rosterMap/' + encodeURIComponent(key) + '.json', rec);
@@ -1217,7 +1221,7 @@
   function aiPresence() {
     return {
       id: aiId(), name: aiName(), style: AI_STYLE, color: AI_COLOR,
-      exp: aiBusy ? 'focus' : 'smile', x: 64, y: 69, area: 'lounge',
+      exp: aiBusy ? 'focus' : 'smile', x: 73.2, y: 70.4, area: 'lounge', seat: 'lounge:2',
       status: aiBusy ? 'AI · 답변 작성 중' : 'AI 비서 · 대기 중',
       at: Date.now(), ai: true
     };
@@ -1260,11 +1264,57 @@
     renderChars();
   }
 
-  /* ───────────── 오피스 맵 ───────────── */
-  function areaOf(x, y) {
-    if (y >= 50) return 'lounge';
-    return x < 42 ? 'meeting' : 'work';
+  /* ───────────── 오피스 맵 (3D 파스텔 아이소메트릭) ─────────────
+     배경 일러스트(정사각 1:1)의 실제 가구 위치를 % 좌표로 옮긴 좌석표.
+     왼쪽 위 유리 회의실(민트 의자 6) · 오른쪽 위 대표실(큰 책상 핑크 의자) ·
+     가운데 작업실(원목 책상 4석) · 오른쪽 아래 라운지(라벤더 소파·핑크 푸프·입구). */
+  const ZONES = ['meeting', 'boss', 'work', 'lounge'];
+  const ZONE_LABEL = { meeting: '회의실', boss: '대표실', work: '작업실', lounge: '라운지' };
+  const SEATS = {
+    /* 💬 유리 회의실 — 원탁 주변 민트 의자 6석 + 원탁 옆 보조 슬롯 2 */
+    meeting: [
+      { x: 18.0, y: 29.6 }, { x: 21.7, y: 26.9 }, { x: 25.8, y: 27.1 },
+      { x: 29.6, y: 31.2 }, { x: 26.6, y: 36.4 }, { x: 22.7, y: 35.6 },
+      { x: 15.0, y: 36.8 }, { x: 30.6, y: 40.9 }
+    ],
+    /* 👑 대표실 — 큰 책상 핑크 의자 + 주변 보조 슬롯 2 */
+    boss: [
+      { x: 73.3, y: 30.4 }, { x: 56.2, y: 34.8 }, { x: 72.0, y: 43.2 }
+    ],
+    /* 💻 작업실 — 원목 책상 4석의 핑크 의자 + 주변 보조 슬롯 2 */
+    work: [
+      { x: 36.6, y: 42.9 }, { x: 30.4, y: 49.0 }, { x: 57.9, y: 51.2 }, { x: 44.6, y: 58.4 },
+      { x: 24.7, y: 54.6 }, { x: 57.0, y: 42.0 }
+    ],
+    /* ☕ 라운지 — 라벤더 소파 4석 + 핑크 푸프 + 라운지·입구 쪽 보조 슬롯 */
+    lounge: [
+      { x: 61.8, y: 64.2 }, { x: 67.4, y: 67.2 }, { x: 73.2, y: 70.4 }, { x: 78.4, y: 73.1 },
+      { x: 63.4, y: 71.8 }, { x: 56.8, y: 60.0 }, { x: 47.5, y: 73.5 }, { x: 9.2, y: 76.8 }
+    ]
+  };
+  const CHAR_GAP = 6.4;          /* 캐릭터 폭(%) — 좌석이 모자랄 때만 이 간격으로 분산 */
+  const seatUse = new Map();     /* id → { zone, idx } — 지금 화면에 앉아 있는 자리 */
+
+  /* 좌표(%)에서 가장 가까운 구역 — 구역 판정과 구역 클릭이 같은 기준을 쓴다 */
+  function zoneOfPoint(x, y) {
+    const px = typeof x === 'number' && isFinite(x) ? x : 50;
+    const py = typeof y === 'number' && isFinite(y) ? y : 30;
+    let best = 'meeting', bd = Infinity;
+    for (let z = 0; z < ZONES.length; z++) {
+      const arr = SEATS[ZONES[z]];
+      for (let i = 0; i < arr.length; i++) {
+        const dx = arr[i].x - px, dy = arr[i].y - py, d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = ZONES[z]; }
+      }
+    }
+    return best;
   }
+  function areaOf(x, y) { return zoneOfPoint(x, y); }
+  function zoneOfMember(p) {
+    if (p && p.area && SEATS[p.area]) return p.area;
+    return zoneOfPoint(p && p.x, p && p.y);
+  }
+  function seatKey(zone, idx) { return zone + ':' + idx; }
   const charEls = new Map();
   const sayMap = new Map();
   let sayTimer = null;
@@ -1278,42 +1328,68 @@
     return Math.floor(d / 2592000000) + '개월 전';
   }
 
-  /* 같은 자리에 모인 피클끼리 얼굴이 가려지지 않도록 자동 분산(충돌 회피) */
-  const MAP_W = 1000, MAP_H = 620, CHAR_GAP = 66;
+  /* 같은 구역에 모인 피클은 구역의 실제 의자·소파 자리에 앉고,
+     좌석 수보다 많으면 그 구역 바닥에 겹치지 않게 미세 분산한다. */
   function layoutChars(list) {
-    const box = { x0: 44, x1: 956, y0: 48, y1: 572 };
     const placed = [];
     const out = new Map();
+    const taken = new Set();
+    seatUse.clear();
     const sorted = list.slice().sort(function (a, b) {
-      const am = a.id === clientId ? 0 : 1;
-      const bm = b.id === clientId ? 0 : 1;
-      if (am !== bm) return am - bm;                 // 내 캐릭터 자리 우선
+      const am = a.id === clientId ? 0 : (isBoss(a.name) ? 1 : 2);   // 내 캐릭터 → 대표 순으로 자리 먼저
+      const bm = b.id === clientId ? 0 : (isBoss(b.name) ? 1 : 2);
+      if (am !== bm) return am - bm;
       return String(a.id) < String(b.id) ? -1 : 1;   // 나머지는 id 순으로 고정 배치
     });
-    function isFree(x, y) {
+    function isFree(x, y, gap) {
       for (let i = 0; i < placed.length; i++) {
-        if (Math.abs(placed[i].x - x) < CHAR_GAP && Math.abs(placed[i].y - y) < CHAR_GAP) return false;
+        if (Math.abs(placed[i].x - x) < gap && Math.abs(placed[i].y - y) < gap) return false;
       }
       return true;
     }
     sorted.forEach(function (p) {
-      const bx = clamp(((p.x == null ? 50 : p.x) / 100) * MAP_W, box.x0, box.x1);
-      const by = clamp(((p.y == null ? 50 : p.y) / 100) * MAP_H, box.y0, box.y1);
-      let px = bx, py = by;
-      if (!isFree(bx, by)) {
-        let ok = false;
-        for (let ring = 1; ring <= 9 && !ok; ring++) {
-          const r = ring * 66;
+      /* 대표는 회의 중일 때만 회의실로, 그 외에는 대표실 대표 의자 */
+      const zone = (isBoss(p.name) && zoneOfMember(p) !== 'meeting') ? 'boss' : zoneOfMember(p);
+      const seats = SEATS[zone] || SEATS.meeting;
+      let idx = -1;
+      /* 1) 저장된 좌석 번호가 이 구역의 빈자리면 그대로 (새로 고쳐도 같은 의자) */
+      const m = String(p.seat || '').match(/^(meeting|boss|work|lounge):(\d+)$/);
+      if (m && m[1] === zone && seats[+m[2]] && !taken.has(seatKey(zone, +m[2]))) idx = +m[2];
+      /* 2) 비어 있는 첫 자리 — 대표는 대표 의자(0번)부터 */
+      if (idx < 0) {
+        const order = [];
+        if (isBoss(p.name) && zone === 'boss') order.push(0);
+        for (let i = 0; i < seats.length; i++) {
+          if (isBoss(p.name) && zone === 'boss' && i === 0) continue;
+          order.push(i);
+        }
+        for (let k = 0; k < order.length && idx < 0; k++) {
+          if (!taken.has(seatKey(zone, order[k]))) idx = order[k];
+        }
+      }
+      let x, y;
+      if (idx >= 0) {
+        taken.add(seatKey(zone, idx));
+        seatUse.set(p.id, { zone: zone, idx: idx });
+        x = seats[idx].x; y = seats[idx].y;
+      } else {
+        /* 좌석이 모자람 → 구역 첫 자리 주변에 겹치지 않게 분산 */
+        const home = seats[0];
+        x = clamp(home.x + (placed.length % 3 - 1) * CHAR_GAP * 0.55, 4, 96);
+        y = clamp(home.y + 4.5, 6, 94);
+        let ok = isFree(x, y, CHAR_GAP * 0.9);
+        for (let ring = 1; ring <= 8 && !ok; ring++) {
+          const r = CHAR_GAP * 1.1 * ring;
           for (let k = 0; k < 12 && !ok; k++) {
-            const a = (k / 12) * Math.PI * 2 + ring * 0.2618;
-            const cx = clamp(bx + Math.cos(a) * r, box.x0, box.x1);
-            const cy = clamp(by + Math.sin(a) * r, box.y0, box.y1);
-            if (isFree(cx, cy)) { px = cx; py = cy; ok = true; }
+            const a = (k / 12) * Math.PI * 2 + ring * 0.26;
+            const cx = clamp(home.x + Math.cos(a) * r, 4, 96);
+            const cy = clamp(home.y + Math.sin(a) * r * 0.9, 6, 94);
+            if (isFree(cx, cy, CHAR_GAP * 0.9)) { x = cx; y = cy; ok = true; }
           }
         }
       }
-      placed.push({ x: px, y: py });
-      out.set(p.id, { x: (px / MAP_W) * 100, y: (py / MAP_H) * 100 });
+      placed.push({ x: x, y: y });
+      out.set(p.id, { x: x, y: y, zone: zone, idx: idx });
     });
     return out;
   }
@@ -1352,7 +1428,7 @@
       .map(function (r) {
         return {
           id: r.id, name: r.name, style: styleOf(r), consonant: r.consonant, color: r.color, exp: r.exp,
-          x: r.x, y: r.y, area: r.area, status: r.status, at: r.lastAt, off: true
+          x: r.x, y: r.y, area: r.area, seat: r.seat || '', status: r.status, at: r.lastAt, off: true
         };
       });
     return { online: online, all: online.concat(offline) };
@@ -1363,6 +1439,8 @@
     if (!wrap) return;
     const members = mapMembers();
     const pos = layoutChars(members.all);
+    const zoneCount = {};
+    pos.forEach(function (v) { if (v && v.zone) zoneCount[v.zone] = (zoneCount[v.zone] || 0) + 1; });
     const seen = new Set();
     members.all.forEach(function (p) {
       if (!p || !p.id) return;
@@ -1385,9 +1463,13 @@
         el.dataset.sig = sig;
         $('.avatarbox', el).innerHTML = avatarSVG(parts);
       }
-      const xy = pos.get(p.id) || { x: p.x, y: p.y };
+      const xy = pos.get(p.id) || { x: p.x, y: p.y, idx: -1, zone: '' };
       el.style.left = clamp(xy.x, 3, 97) + '%';
       el.style.top = clamp(xy.y, 4, 96) + '%';
+      /* 같은 구역에 여러 명이면 말풍선을 3단으로 살짝 어긋나게 쌓아 서로 가리지 않게 */
+      const si = (typeof xy.idx === 'number' && xy.idx >= 0) ? xy.idx : 0;
+      const many = xy.zone && zoneCount[xy.zone] > 1;
+      el.style.setProperty('--bo', (many ? (si % 3) * 13 : 0) + 'px');
       const baseLabel = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area || areaOf(p.x, p.y)] || '대기 중');
       const label = p.off ? ('자리비움 · ' + agoStr(p.at)) : baseLabel;
       const bub = $('.bubble', el);
@@ -1398,7 +1480,7 @@
       bub.title = label;
       const bossNow = isBoss(p.name);
       const aiNow = !!p.ai;
-      $('.nametag', el).innerHTML = aiMark(p) + crownHTML(p.name) + esc(tag);
+      $('.nametag', el).innerHTML = '<i class="on-dot" aria-hidden="true"></i>' + aiMark(p) + crownHTML(p.name) + esc(tag);
       const crownEl = $('.crown', el);
       if (crownEl) crownEl.hidden = !bossNow;
       el.classList.toggle('boss', bossNow);
@@ -1433,13 +1515,37 @@
     }, SAY_MS + 60);
   }
 
-  function moveMeTo(x, y) {
-    me.x = clamp(x, 5, 95);
-    me.y = clamp(y, 8, 92);
+  function moveMeTo(x, y, keepSeat) {
+    me.x = clamp(x, 4, 96);
+    me.y = clamp(y, 6, 94);
+    if (!keepSeat) me.seat = '';
     me.area = areaOf(me.x, me.y);
     publishPresence(true);
     const el = charEls.get(clientId);
     if (el) { el.classList.add('is-moving'); clearTimeout(el._mt); el._mt = setTimeout(function () { el.classList.remove('is-moving'); }, 950); }
+  }
+
+  /* 그 구역에서 내가 앉을 자리 — 이미 누가 앉은 자리는 건너뛴다 */
+  function seatTakenBy(zone, idx, exceptId) {
+    let t = false;
+    seatUse.forEach(function (v, id) {
+      if (id !== exceptId && v && v.zone === zone && v.idx === idx) t = true;
+    });
+    return t;
+  }
+  function sitDown(zone, x, y) {
+    const seats = SEATS[zone];
+    if (!seats || !me) return false;
+    let best = -1, bd = Infinity;
+    for (let i = 0; i < seats.length; i++) {
+      if (seatTakenBy(zone, i, clientId)) continue;
+      const dx = seats[i].x - x, dy = seats[i].y - y, d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best < 0) return false;                 // 그 구역 좌석이 모두 찼음
+    me.seat = seatKey(zone, best);
+    moveMeTo(seats[best].x, seats[best].y, true);
+    return true;
   }
 
   function initMapClicks() {
@@ -1450,7 +1556,10 @@
       const x = ((ev.clientX - r.left) / r.width) * 100;
       const y = ((ev.clientY - r.top) / r.height) * 100;
       if (!me) return;
-      moveMeTo(x, y);
+      const badge = ev.target.closest('.zone-badge');
+      const zone = badge ? badge.dataset.zone : zoneOfPoint(x, y);
+      if (!sitDown(zone, x, y)) { moveMeTo(x, y); return; }   // 좌석이 다 찼으면 그 자리에 서 있기
+      toast('내 캐릭터가 ' + (ZONE_LABEL[zone] || '오피스') + ' 좌석으로 이동했습니다');
     });
   }
 
