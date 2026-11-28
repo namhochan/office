@@ -398,14 +398,17 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus, textarea:f
 /* 말풍선 안의 사진 썸네일 */
 .msg .bimg {
   display: block; padding: 0; margin: 0; border: none; background: none;
-  width: 220px; max-width: 100%; cursor: zoom-in; border-radius: 12px; overflow: hidden;
+  width: 100%; max-width: 100%; cursor: zoom-in; border-radius: 12px; overflow: hidden;
 }
-.msg .bimg img { display: block; width: 100%; height: auto; border-radius: 12px; background: #f2f5f8; }
+.msg .bimg img { display: block; width: 100%; height: auto; max-height: 340px; object-fit: cover; border-radius: 12px; background: #f2f5f8; }
 .msg .bimg:hover img { filter: brightness(1.04); }
-.msg .bimg + * { margin-top: 5px; }
+.msg .text.has-pic { width: 300px; max-width: 100%; }
 .msg .text.pic { padding: 4px; background: #fff; }
 .msg.mine .text.pic { background: #FEE500; }
-@media (max-width: 720px) { .msg .bimg { width: 168px; } }
+@media (max-width: 720px) {
+  .msg .text.has-pic { width: 230px; }
+  .msg .bimg img { max-height: 260px; }
+}
 
 /* 🖼️ 크게 보기 */
 .lightbox { background: rgba(14, 21, 28, .82); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: center; z-index: 110; }

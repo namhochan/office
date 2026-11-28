@@ -1570,7 +1570,7 @@
       '<span class="ava">' + avatarSVG(charParts(m), 34) + '</span>' +
       '<div class="body">' + meta +
         '<div class="bubble-row"><div class="bubble-col">' + q +
-          '<div class="text' + (m.image && !hasText ? ' pic' : '') + '">' + imgHTML + (hasText ? hl(m.text) : '') + '</div>' +
+          '<div class="text' + (m.image ? ' has-pic' : '') + (m.image && !hasText ? ' pic' : '') + '">' + imgHTML + (hasText ? hl(m.text) : '') + '</div>' +
         '</div><span class="time">' + nowStr(m.at) + '</span></div>' +
       '<div class="msg-tools">' +
         '<button class="rx reply-btn" type="button" data-reply="' + esc(m.id) + '" title="이 글에 답글 달기">' +
