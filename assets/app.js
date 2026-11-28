@@ -49,6 +49,7 @@
   const CHAT_MAX = 150;       // 채팅 자동 보관 상한 — 넘으면 가장 오래된 글부터 자동 정리
   const CHAT_KEEP = 30;       // 🧹 '최근 N개만 남기기' 기본 보관 수
   const CHAT_DEL_MAX = 300;   // 지운 글 표시(다른 화면에서 되살아나지 않게) 보관 수
+  const CHAT_TEXT_MAX = 2000; // 회의실 글자 수 상한 (여러 줄 지원)
   const ROSTER_MAX = 60;      // 최근 다녀간 피클 보관 수
   const RECENT_SHOW = 8;      // 우측 패널에 보여줄 최근 인원
   const SAY_MS = 6000;        // 캐릭터 머리 위에 채팅 요약을 띄우는 시간
@@ -66,6 +67,11 @@
   const aiPill = (x) => (x && x.ai ? '<span class="role-pill ai">AI</span>' : '');
   const clipText = (t, n) => {
     const s1 = String(t == null ? '' : t).replace(/\s+/g, ' ').trim();
+    return s1.length > n ? s1.slice(0, n - 1) + '…' : s1;
+  };
+  /* 줄바꿈을 살린 채 자르기 — 회의실 글·공지·일감 제목 */
+  const clipTextKeep = (t, n) => {
+    const s1 = String(t == null ? '' : t).replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
     return s1.length > n ? s1.slice(0, n - 1) + '…' : s1;
   };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -178,7 +184,7 @@
     return null;
   })();
 
-  let doc = { v: 1, chat: [], pins: [], tasks: [], roster: [], del: { pins: [], tasks: [], chat: [] }, ts: 0 };
+  let doc = { v: 1, chat: [], pins: [], tasks: [], roster: [], del: { pins: [], tasks: [], chat: [] }, notice: null, lock: null, ts: 0 };
   const roster = new Map();          // id → presence
   const topicBase = 'pickle-office/v1/' + ROOM;
   const T_STATE = topicBase + '/state';
@@ -239,8 +245,21 @@
         pins: arr(del.pins).slice(-200), tasks: arr(del.tasks).slice(-200),
         chat: arr(del.chat).filter((x) => x && x.id).map((x) => ({ id: String(x.id), at: x.at || 0 })).slice(-CHAT_DEL_MAX)
       },
+      notice: normNotice(d.notice),
+      lock: normLock(d.lock),
       ts: d.ts || 0
     };
+  }
+  function normNotice(n) {
+    if (!n || typeof n !== 'object' || !n.text) return null;
+    return {
+      id: String(n.id || 'n'), msgId: n.msgId ? String(n.msgId) : '',
+      text: String(n.text).slice(0, 400), nick: n.nick || '피클', by: n.by || '', at: n.at || 0
+    };
+  }
+  function normLock(l) {
+    if (!l || typeof l !== 'object' || !l.h) return null;
+    return { v: 1, h: String(l.h), salt: String(l.salt || ''), at: l.at || 0, by: l.by || '' };
   }
   function unionBy(a, b, verKey) {
     const m = new Map();
@@ -278,8 +297,16 @@
       tasks: tasks,
       roster: rosterMerged,
       del: del,
+      notice: pickLatest(l.notice, i.notice),
+      lock: pickLatest(l.lock, i.lock),
       ts: Math.max(l.ts || 0, i.ts || 0)
     };
+  }
+  /* 공지·잠금은 "더 나중 것"을 쓴다. 둘 다 없으면 null */
+  function pickLatest(a, b) {
+    if (!a) return b || null;
+    if (!b) return a;
+    return (b.at || 0) >= (a.at || 0) ? b : a;
   }
   function saveLocal() { store(LS_STATE, JSON.stringify(doc)); }
 
@@ -360,6 +387,7 @@
     clearTimeout(net.syncTimer);
     net.syncTimer = setTimeout(function () {
       if (gotInitialState) return;
+      if (net.mode !== 'mqtt') return;   // Firebase는 서버가 정답 — 내려받기만 한다
       if (doc.chat.length || doc.pins.length || doc.tasks.length) publishState(0);
     }, 1600);
   }
@@ -445,34 +473,215 @@
   function subscribeFbState() {
     if (fb.esState) fb.esState.close();
     fb.esState = fbListen(fbBase() + '/state.json', function (path, data) {
-      if (path === '/' || path === '') { if (data) { gotInitialState = true; applyIncomingState(data); } }
-      else { mergePatch(path, data); renderAll(); }
+      const seg = String(path || '/').split('/').filter(Boolean);
+      if (seg.length === 0) {
+        if (!data) return;                 // 빈 방
+        gotInitialState = true;
+        applyIncomingState(fromDb(data), true);
+        return;
+      }
+      applyDbDelta(seg, data);
     }, function (path, patch) {
-      if (path === '/' || path === '') { applyIncomingState(Object.assign({}, doc, patch)); }
-      else { mergePatch(path, patch); renderAll(); }
+      applyDbPatch(String(path || '/').split('/').filter(Boolean), patch);
     });
   }
-  function mergePatch(path, patch) {
-    // path 예: "/chat/-Nabc" 또는 "/pins"
-    const seg = path.split('/').filter(Boolean);
-    const coll = seg[0];
-    if (coll === 'chat' || coll === 'pins' || coll === 'tasks') {
-      if (seg.length === 2) {
-        const id = seg[1];
-        if (patch === null) doc[coll] = doc[coll].filter((x) => x.id !== id);
-        else {
-          const cur = doc[coll].find((x) => x.id === id);
-          const merged = Object.assign({}, cur || {}, patch);
-          if (!merged.id) merged.id = id;
-          const rest = doc[coll].filter((x) => x.id !== id);
-          rest.push(merged);
-          doc[coll] = coll === 'chat' ? rest.sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-CHAT_MAX)
-            : coll === 'pins' ? rest.sort((a, b) => (a.at || 0) - (b.at || 0)) : rest;
-        }
+
+  /* ───────────── DB 모양 → 문서 모양 ─────────────
+     · chat / pins / tasks : 구버전 피클이 쓰는 배열 (그대로 읽어 합침)
+     · chatMap / pinsMap / tasksMap : 새 피클이 한 건씩 원자적으로 쓰는 자리
+     · rosterMap : 닉네임 단위 최근 접속 기록
+     · del.<종류>.<id> : 지운 글·안건·일감 표시
+     · notice / lock : 📌 공지 · 🔒 방 비밀번호 */
+  function mapVals(o) {
+    const out = [];
+    if (!o || typeof o !== 'object') return out;
+    if (Array.isArray(o)) {
+      o.forEach(function (v) { if (v && typeof v === 'object') out.push(v); });
+      return out;
+    }
+    Object.keys(o).forEach(function (k) {
+      const v = o[k];
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return;
+      out.push(Object.assign({ id: v.id || k }, v));
+    });
+    return out;
+  }
+  function fromDb(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return normalise({});
+    const d = (raw.del && typeof raw.del === 'object') ? raw.del : {};
+    return normalise({
+      chat: unionBy(mapVals(raw.chat), mapVals(raw.chatMap), 'rev'),
+      pins: unionBy(mapVals(raw.pins), mapVals(raw.pinsMap), 'at'),
+      tasks: unionBy(mapVals(raw.tasks), mapVals(raw.tasksMap), 'updatedAt'),
+      roster: unionBy(mapVals(raw.roster), mapVals(raw.rosterMap), 'lastAt'),
+      del: { chat: mapVals(d.chat), pins: mapVals(d.pins), tasks: mapVals(d.tasks) },
+      notice: raw.notice, lock: raw.lock, ts: raw.ts || 0
+    });
+  }
+
+  /* ───────────── 개별 경로 원자 쓰기 ───────────── */
+  function fbUrl(p) { return fb.url.replace(/\/+$/, '') + p; }
+  function fbPutPath(p, val) {
+    if (net.mode !== 'firebase' || !fb.url) return;
+    try {
+      fetch(fbUrl(p), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(val) })
+        .catch(function () { /* */ });
+    } catch (e) { /* */ }
+  }
+  function fbPatchPath(p, obj) {
+    if (net.mode !== 'firebase' || !fb.url) return;
+    try {
+      fetch(fbUrl(p), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) })
+        .catch(function () { /* */ });
+    } catch (e) { /* */ }
+  }
+  function fbDelPath(p) {
+    if (net.mode !== 'firebase' || !fb.url) return;
+    try { fetch(fbUrl(p), { method: 'DELETE' }).catch(function () { /* */ }); } catch (e) { /* */ }
+  }
+  function dbChatPut(m) {
+    if (!m || !m.id) return;
+    fbPutPath('/state/chatMap/' + encodeURIComponent(m.id) + '.json', m);
+  }
+  function dbChatDrop(ids) {
+    if (!ids || !ids.length) return;
+    const patch = {};
+    ids.forEach(function (id) { patch[String(id)] = null; });
+    fbPatchPath('/state/chatMap.json', patch);
+  }
+  function dbPinPut(p) { if (p && p.id) fbPutPath('/state/pinsMap/' + encodeURIComponent(p.id) + '.json', p); }
+  function dbTaskPut(t) { if (t && t.id) fbPutPath('/state/tasksMap/' + encodeURIComponent(t.id) + '.json', t); }
+  /* 지운 항목 표시를 한 건씩(또는 PATCH 한 번에) 남긴다 — 다른 화면에서 되살아나지 않게 */
+  function dbTombstone(kind, ids, at) {
+    if (!ids || !ids.length) return;
+    const t = at || Date.now();
+    if (ids.length === 1) {
+      fbPutPath('/state/del/' + kind + '/' + encodeURIComponent(ids[0]) + '.json', { id: String(ids[0]), at: t });
+      return;
+    }
+    const patch = {};
+    ids.forEach(function (id) { patch[String(id)] = { id: String(id), at: t }; });
+    fbPatchPath('/state/del/' + kind + '.json', patch);
+  }
+  function dbDelItem(coll, id) {
+    const map = { chat: 'chatMap', pins: 'pinsMap', tasks: 'tasksMap' }[coll];
+    if (map && id) fbDelPath('/state/' + map + '/' + encodeURIComponent(id) + '.json');
+  }
+
+  /* ───────────── 들어온 델타 반영 ───────────── */
+  function delIdSet() {
+    const s = new Set();
+    const list = (doc.del && doc.del.chat) || [];
+    list.forEach(function (x) { if (x && x.id) s.add(String(x.id)); });
+    return s;
+  }
+  function addTombstone(kind, id, at) {
+    if (!id || !kind) return;
+    const key = String(id);
+    doc.del = doc.del || { pins: [], tasks: [], chat: [] };
+    if (!Array.isArray(doc.del[kind])) doc.del[kind] = [];
+    const list = doc.del[kind];
+    const i = list.findIndex(function (x) { return x && x.id === key; });
+    const rec = { id: key, at: at || Date.now() };
+    if (i >= 0) list[i] = rec; else list.push(rec);
+    doc.del[kind] = list.slice(-(kind === 'chat' ? CHAT_DEL_MAX : 200));
+    if (kind === 'chat') doc.chat = doc.chat.filter(function (m) { return m.id !== key; });
+    if (kind === 'pins') doc.pins = doc.pins.filter(function (p) { return p.id !== key; });
+    if (kind === 'tasks') doc.tasks = doc.tasks.filter(function (t) { return t.id !== key; });
+  }
+  function upsertColl(coll, item, verKey, sortKey) {
+    if (!item || !item.id) return;
+    const arr = doc[coll];
+    const i = arr.findIndex(function (x) { return x.id === item.id; });
+    if (i >= 0) {
+      if (verKey && (item[verKey] || 0) < (arr[i][verKey] || 0)) return;
+      arr[i] = Object.assign({}, arr[i], item);
+    } else arr.push(item);
+    if (sortKey) arr.sort(function (a, b) { return (a[sortKey] || 0) - (b[sortKey] || 0); });
+    if (coll === 'chat' && arr.length > CHAT_MAX) doc.chat = arr.slice(-CHAT_MAX);
+  }
+  function applyDbDelta(seg, data) {
+    const a = seg[0], b = seg[1], c = seg[2];
+    if (!a) return;
+    if (a === 'chatMap') {
+      if (!b) return;
+      if (!data || typeof data !== 'object') { doc.chat = doc.chat.filter(function (m) { return m.id !== b; }); }
+      else if (delIdSet().has(b)) return;   // 지운 글은 되살리지 않는다
+      else {
+        const m = Object.assign({ id: b }, data);
+        upsertColl('chat', m, 'rev', 'at');
+        seenChat.add(String(m.id));
       }
+    } else if (a === 'pinsMap' || a === 'tasksMap') {
+      const coll = a === 'pinsMap' ? 'pins' : 'tasks';
+      if (!b) return;
+      if (!data || typeof data !== 'object') {
+        doc[coll] = doc[coll].filter(function (x) { return x.id !== b; });
+      } else {
+        const gone = (doc.del && doc.del[coll] ? doc.del[coll] : []).some(function (x) { return x && x.id === b; });
+        if (!gone) upsertColl(coll, Object.assign({ id: b }, data), a === 'tasksMap' ? 'updatedAt' : 'at', a === 'pinsMap' ? 'at' : null);
+      }
+    } else if (a === 'rosterMap') {
+      if (!b) return;
+      if (!data || typeof data !== 'object') {
+        const rec = (doc.roster || []).find(function (r) { return r && r.key === b; });
+        if (rec) doc.roster = doc.roster.filter(function (r) { return r !== rec; });
+      } else {
+        const rec = Object.assign({ key: b }, data);
+        if (rec.id) { roster.set(rec.id, rec); touchRoster(rec); }
+      }
+    } else if (a === 'del') {
+      if (b && c) addTombstone(b, c, data && data.at);
+      else if (b && data && typeof data === 'object') {
+        Object.keys(data).forEach(function (id) { addTombstone(b, id, data[id] && data[id].at); });
+      }
+    } else if (a === 'chat' || a === 'pins' || a === 'tasks' || a === 'roster') {
+      /* 구버전 피클이 배열 전체를 다시 쓴 경우 — 있는 항목만 합치고 지우지는 않는다 */
+      if (Array.isArray(data)) {
+        data.forEach(function (v) {
+          if (!v || typeof v !== 'object' || !v.id) return;
+          if (a === 'roster') { roster.set(v.id, v); touchRoster(v); return; }
+          if (a === 'chat' && delIdSet().has(String(v.id))) return;
+          upsertColl(a, v, a === 'chat' ? 'rev' : a === 'tasks' ? 'updatedAt' : 'at', a === 'pins' ? 'at' : (a === 'chat' ? 'at' : null));
+        });
+      }
+    } else if (a === 'notice') {
+      doc.notice = normNotice(data);
+    } else if (a === 'lock') {
+      doc.lock = normLock(data);
+    } else {
+      return;
     }
     detectChat(); detectPins();
-    saveLocal();
+    saveLocal(); renderAll(); renderNotice(); renderChars(); renderPeople(); renderLockUi();
+  }
+  function applyDbPatch(seg, data) {
+    if (!data || typeof data !== 'object') return;
+    const a = seg[0];
+    if (!a) {
+      Object.keys(data).forEach(function (k) {
+        const v = data[k];
+        if (v && typeof v === 'object' && !Array.isArray(v)) applyDbPatch([k], v);
+        else applyDbDelta([k], v);
+      });
+      return;
+    }
+    if (a === 'chatMap' || a === 'pinsMap' || a === 'tasksMap' || a === 'rosterMap') {
+      Object.keys(data).forEach(function (id) { applyDbDelta([a, id], data[id] === undefined ? null : data[id]); });
+      return;
+    }
+    if (a === 'del') {
+      const kind = seg[1];
+      if (!kind) {
+        Object.keys(data).forEach(function (k) { applyDbPatch(['del', k], data[k]); });
+        return;
+      }
+      Object.keys(data).forEach(function (id) { addTombstone(kind, id, data[id] && data[id].at); });
+      detectChat(); detectPins(); saveLocal(); renderAll(); renderChars(); renderPeople();
+      return;
+    }
+    if (a === 'notice' || a === 'lock') { applyDbDelta([a], data); return; }
+    applyDbDelta(seg, data);
   }
   function subscribeFbUsers() {
     if (fb.esUsers) fb.esUsers.close();
@@ -512,35 +721,43 @@
     } catch (e) { /* */ }
   }
 
-  /* ───────────── 상태 발행 ───────────── */
-  function applyIncomingState(incoming) {
+  /* ───────────── 상태 발행 (MQTT 전용 · Firebase는 개별 경로 쓰기) ───────────── */
+  function applyIncomingState(incoming, isSnapshot) {
     const before = JSON.stringify(doc);
     const rBefore = rosterSig(doc);
+    const ni = normalise(incoming);
     const merged = mergeDoc(doc, incoming);
     doc = merged;
-    const ni = normalise(incoming);
+    /* 전체 스냅샷은 그 시점의 DB 상태가 정답 — 공지·잠금은 덮어쓴다 */
+    if (isSnapshot) { doc.notice = ni.notice; doc.lock = ni.lock; }
     detectChat(); detectPins();
     const sig = (d) => JSON.stringify({
       chat: d.chat.map((m) => [m.id, m.at, m.rev || 0]), pins: d.pins.map((m) => [m.id, m.at]),
       dc: d.del.chat.map((m) => [m.id, m.at || 0]),
       tasks: d.tasks.map((m) => [m.id, m.updatedAt]),
-      dp: d.del.pins.map((m) => [m.id, m.at]), dt: d.del.tasks.map((m) => [m.id, m.at])
+      dp: d.del.pins.map((m) => [m.id, m.at]), dt: d.del.tasks.map((m) => [m.id, m.at]),
+      nt: d.notice ? d.notice.at : 0, lk: d.lock ? d.lock.at : 0
     });
     const mergedJSON = sig(merged);
     const incomingJSON = sig(ni);
     if (before !== JSON.stringify(merged)) { saveLocal(); renderAll(); }
     if (rBefore !== rosterSig(merged)) { renderChars(); renderPeople(); }
-    if (mergedJSON !== incomingJSON) publishState(500);
+    renderNotice(); renderLockUi();
+    if (net.mode === 'mqtt' && mergedJSON !== incomingJSON) publishState(500);
   }
 
   function publishState(delay, force) {
     clearTimeout(statePublishTimer);
     const go = function () {
+      /* Firebase 모드에서는 state 전체를 PUT 하지 않는다(동시 입력 유실의 원인).
+         글·안건·일감·명단은 각각 자기 경로에 원자적으로 쓰인다. */
+      if (net.mode !== 'mqtt') return;
       doc.ts = Date.now();
       const payload = {
         v: 1, chat: doc.chat.slice(-CHAT_MAX), pins: doc.pins, tasks: doc.tasks,
         roster: doc.roster || [],
-        del: doc.del || { pins: [], tasks: [], chat: [] }, ts: doc.ts, by: me ? me.name : ''
+        del: doc.del || { pins: [], tasks: [], chat: [] }, notice: doc.notice || null, lock: doc.lock || null,
+        ts: doc.ts, by: me ? me.name : ''
       };
       const j = JSON.stringify(payload);
       if (j === lastStateJSON && !force) return;
@@ -584,7 +801,7 @@
       color: p.color || '#7C5CFF', exp: p.exp || 'smile', ai: !!p.ai,
       x: typeof p.x === 'number' ? p.x : null, y: typeof p.y === 'number' ? p.y : null,
       area: p.area || (typeof p.x === 'number' ? areaOf(p.x, p.y) : ''),
-      status: p.status || '', lastAt: p.at || Date.now()
+      status: p.status || '', key: p.key || '', lastAt: p.lastAt || p.at || Date.now()
     };
     doc.roster = Array.isArray(doc.roster) ? doc.roster : [];
     const i = doc.roster.findIndex(function (r) { return r.id === rec.id; });
@@ -601,9 +818,36 @@
     if (Date.now() - rosterSavedAt > 15000) { rosterSavedAt = Date.now(); saveLocal(); }
     if (isNew) scheduleRosterSync();
   }
+  /* 닉네임 키 — Firebase 키에 쓸 수 없는 문자(. # $ / [ ])만 바꾼다 */
+  function rosterKeyFor(name) {
+    const k = String(name == null ? '' : name).replace(/\s+/g, '').replace(/[.#$/\[\]]/g, '_').slice(0, 24);
+    return k || clientId;
+  }
+  let myRosterKey = '';
+  let rosterPushAt = 0;
+  /* 내 접속 기록을 state/rosterMap/<닉네임> 에만 쓴다 (다른 피클 기록을 건드리지 않음) */
+  function pushMyRoster(force) {
+    if (net.mode !== 'firebase' || !me) return;
+    const t = Date.now();
+    if (!force && t - rosterPushAt < 4000) return;
+    rosterPushAt = t;
+    const key = rosterKeyFor(me.name);
+    if (myRosterKey && myRosterKey !== key) {
+      fbDelPath('/state/rosterMap/' + encodeURIComponent(myRosterKey) + '.json');
+    }
+    myRosterKey = key;
+    const rec = {
+      id: clientId, name: me.name, style: styleOf(me), consonant: me.consonant || '', color: me.color,
+      exp: me.exp || 'smile', x: me.x, y: me.y, area: me.area || areaOf(me.x, me.y),
+      status: me.status || '', ai: false, key: key, lastAt: t
+    };
+    fbPutPath('/state/rosterMap/' + encodeURIComponent(key) + '.json', rec);
+  }
   function scheduleRosterSync() {
     clearTimeout(rosterPublishTimer);
-    rosterPublishTimer = setTimeout(function () { publishState(0); }, 1200);
+    rosterPublishTimer = setTimeout(function () {
+      if (net.mode === 'mqtt') publishState(0); else pushMyRoster(true);
+    }, 1200);
   }
   function aiPresence() {
     return {
@@ -645,6 +889,7 @@
     const mine = roster.get(clientId);
     roster.set(clientId, p);
     touchRoster(p);
+    pushMyRoster(false);
     publishAiPresence();
     if (!mine || force) renderPeople();
     renderChars();
@@ -1095,13 +1340,13 @@
     const now = Date.now();
     const msg = {
       id: rid('m'), by: aiId(), nick: aiName(), style: AI_STYLE, color: AI_COLOR,
-      exp: 'happy', text: clipText(text, 900), at: now, rev: now, ai: true
+      exp: 'happy', text: clipTextKeep(text, 900), at: now, rev: now, ai: true
     };
     if (trigger && trigger.id) msg.reply = { id: trigger.id, nick: trigger.nick || '피클', by: trigger.by || '', text: clipText(trigger.text, 120) };
     pushChat(msg);
     saveLocal();
     showSpeech(msg.by, msg.text);
-    renderChat(); publishState(60);
+    renderChat(); dbChatPut(msg); publishState(60);
   }
 
   async function askAI(question, trigger) {
@@ -1140,6 +1385,7 @@
     }).join('');
   }
 
+  function isNoticeMsg(m) { return !!(doc.notice && m && doc.notice.msgId && doc.notice.msgId === m.id); }
   function chatMsgHTML(m) {
     const mine = m.by === clientId || (me && m.nick === me.name && !m.by);
     if (m.kind === 'sys') return '<div class="msg sys" data-msg="' + esc(m.id) + '"><div class="text">' + esc(m.text) + '</div>' +
@@ -1149,9 +1395,11 @@
           '<span class="q-mark">↩️</span><b>' + esc(m.reply.nick || '피클') + '</b>' +
           '<span class="q-txt">' + esc(clipText(m.reply.text, 46)) + '</span></button>'
       : '';
-    return '<div class="msg ' + (mine ? 'mine' : '') + (isBoss(m.nick) ? ' boss' : '') + (m.ai ? ' ai' : '') + '" data-msg="' + esc(m.id) + '">' +
+    const noticed = isNoticeMsg(m);
+    return '<div class="msg ' + (mine ? 'mine' : '') + (isBoss(m.nick) ? ' boss' : '') + (m.ai ? ' ai' : '') + (noticed ? ' is-notice' : '') + '" data-msg="' + esc(m.id) + '">' +
       '<span class="ava">' + avatarSVG(charParts(m), 34) + '</span>' +
       '<div class="body"><div class="meta"><b>' + aiMark(m) + crownHTML(m.nick) + esc(m.nick || '피클') + '</b>' + aiPill(m) + rolePill(m.nick) +
+      (noticed ? '<span class="pin-flag" title="회의실 상단 고정 공지">📌 공지</span>' : '') +
       '<span>' + nowStr(m.at) + '</span></div>' +
       q +
       '<div class="text">' + esc(m.text) + '</div>' +
@@ -1159,6 +1407,11 @@
         '<button class="rx reply-btn" type="button" data-reply="' + esc(m.id) + '" title="이 글에 답글 달기">' +
           '<span class="rx-e">↩️</span><span class="rx-l">토론/답글</span></button>' +
         reactBar(m) +
+        '<button class="rx notice-btn' + (noticed ? ' on' : '') + '" type="button" data-notice="' + esc(m.id) + '"' +
+          ' title="' + (noticed ? '공지 내리기' : '회의실 상단에 공지로 고정') + '">' +
+          '<span class="rx-e">📌</span><span class="rx-l">' + (noticed ? '공지중' : '공지') + '</span></button>' +
+        '<button class="rx task-btn" type="button" data-towork="' + esc(m.id) + '" title="작업실 「오늘 할 일」에 추가">' +
+          '<span class="rx-e">💻</span><span class="rx-l">일감</span></button>' +
         '<button class="rx del-btn" type="button" data-delmsg="' + esc(m.id) + '" title="이 메시지 지우기">' +
           '<span class="rx-e">🗑️</span><span class="rx-l">삭제</span></button>' +
       '</div></div></div>';
@@ -1175,7 +1428,7 @@
   /* 지운 글은 '삭제 표시(del.chat)'를 남겨 다른 피클 화면에서도 다시 살아나지 않게 한다. */
   function tombstoneChat(ids, at) {
     if (!ids || !ids.length) return 0;
-    const gone = new Set(ids);
+    const gone = new Set(ids.map(String));
     const t = at || Date.now();
     const mark = chatDelMark();
     ids.forEach(function (id) { mark.push({ id: String(id), at: t }); });
@@ -1183,20 +1436,39 @@
     mark.forEach(function (x) { if (x && x.id) uniq.set(String(x.id), x); });
     doc.del.chat = Array.from(uniq.values()).slice(-CHAT_DEL_MAX);
     doc.chat = doc.chat.filter(function (m) { return !gone.has(m.id); });
-    /* 답글 대상이 사라졌으면 인용을 걷어 내고 새 버전으로 알린다 */
+    /* 답을 달았던 원문이 사라졌으면 인용을 걷어 내고 새 버전으로 알린다 */
+    const touched = [];
     doc.chat.forEach(function (m) {
-      if (m && m.reply && gone.has(m.reply.id)) { delete m.reply; m.rev = Date.now(); }
+      if (m && m.reply && gone.has(m.reply.id)) { delete m.reply; m.rev = Date.now(); touched.push(m); }
     });
     if (replyTo && gone.has(replyTo.id)) clearReply();
+    const noticeGone = !!(doc.notice && doc.notice.msgId && gone.has(String(doc.notice.msgId)));
+    if (noticeGone) doc.notice = null;
+    /* DB에는 지운 표시 + 해당 글 삭제만 원자적으로 쓴다 */
+    if (net.mode === 'firebase') {
+      dbTombstone('chat', Array.from(gone), t);
+      dbChatDrop(Array.from(gone));
+      touched.forEach(dbChatPut);
+      if (noticeGone) fbDelPath('/state/notice.json');
+    }
     return gone.size;
   }
-  /* 채팅 한 건 추가 + 자동 상한(CHAT_MAX) 넘은 만큼 가장 오래된 글 정리 */
+  /* 채팅 한 건 추가 + 자동 상한(CHAT_MAX) 넘은 만큼 가장 오래된 글 정리
+     (DB에서도 지우고 삭제 표시를 남겨, 방 상태가 계속 커지지 않게 한다) */
   function pushChat(msg) {
     doc.chat.push(msg);
     seenChat.add(msg.id);
     const over = doc.chat.length - CHAT_MAX;
     if (over > 0) {
+      const dropped = doc.chat.slice(0, over).map(function (m) { return String(m.id); });
       doc.chat = doc.chat.slice(-CHAT_MAX);
+      const t = Date.now();
+      chatDelMark();
+      dropped.forEach(function (id) { doc.del.chat.push({ id: id, at: t }); });
+      const uniq = new Map();
+      doc.del.chat.forEach(function (x) { if (x && x.id) uniq.set(String(x.id), x); });
+      doc.del.chat = Array.from(uniq.values()).slice(-CHAT_DEL_MAX);
+      if (net.mode === 'firebase') { dbTombstone('chat', dropped, t); dbChatDrop(dropped); }
       return over;
     }
     return 0;
@@ -1228,20 +1500,54 @@
     const sys = { id: rid('m'), kind: 'sys', text: (me.name + ' 님이 회의실 대화 ' + n + '개를 비웠습니다'), at: t, rev: t };
     doc.chat.push(sys);
     seenChat.add(sys.id);
-    saveLocal(); renderChat(); publishState(60);
+    saveLocal(); renderChat(); renderNotice(); dbChatPut(sys); publishState(60);
     toast('회의실 대화를 비웠습니다', 3000);
+  }
+
+  /* ───────────── 회의실 필터: 전체 / @내 멘션·@모두 ───────────── */
+  let chatFilter = 'all';
+  function mentionsAll(text) { return /@모두/.test(String(text || '')); }
+  function isCallToMe(m) {
+    if (!m || m.kind === 'sys') return false;
+    if (m.by === clientId) return false;
+    if (!me) return false;
+    if (mentionsMe(m.text) || mentionsAll(m.text)) return true;
+    if (m.reply && (m.reply.by === clientId || m.reply.nick === me.name)) return true;
+    return false;
+  }
+  function paintFilter() {
+    $$('#mentionFilter .seg-btn').forEach(function (b) {
+      const on = b.dataset.filter === chatFilter;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const n = doc.chat.filter(isCallToMe).length;
+    const c = $('#mineCallCount');
+    if (c) { c.hidden = n === 0; c.textContent = String(n); }
   }
 
   function renderChat() {
     const log = $('#chatLog');
     if (!log) return;
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+    paintFilter();
     if (!doc.chat.length) {
       log.innerHTML = '<p class="chat-empty">아직 대화가 없습니다. 인사하고 안건을 올려 보세요 ☕</p>';
+    } else if (chatFilter === 'mine') {
+      const list = doc.chat.filter(isCallToMe);
+      log.innerHTML = list.length
+        ? list.map(chatMsgHTML).join('')
+        : '<p class="chat-empty">나를 부른 글(@' + esc((me && me.name) || '내 닉네임') + ' · @모두)이 아직 없습니다.<br>위 「전체」를 누르면 모든 대화를 볼 수 있습니다.</p>';
     } else {
       log.innerHTML = doc.chat.map(chatMsgHTML).join('');
     }
     if (nearBottom) log.scrollTop = log.scrollHeight;
+  }
+  function setChatFilter(v) {
+    chatFilter = v === 'mine' ? 'mine' : 'all';
+    renderChat();
+    const log = $('#chatLog');
+    if (log) log.scrollTop = log.scrollHeight;
   }
 
   function findMsg(id) { return doc.chat.find(function (m) { return m.id === id; }); }
@@ -1270,7 +1576,9 @@
 
   function gotoMsg(id) {
     if (!id) return;
-    const el = $('#chatLog .msg[data-msg="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]');
+    const sel = '#chatLog .msg[data-msg="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]';
+    let el = $(sel);
+    if (!el && chatFilter !== 'all') { setChatFilter('all'); el = $(sel); }
     if (!el) return;
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     el.classList.add('flash');
@@ -1288,26 +1596,86 @@
     else list.push({ id: clientId, nick: me.name, at: Date.now() });
     if (list.length) m.react[emoji] = list; else delete m.react[emoji];
     m.rev = Date.now();
-    saveLocal(); renderChat(); publishState(60);
+    saveLocal(); renderChat(); dbChatPut(m); publishState(60);
   }
 
   function sendChat(text) {
     if (!me) return;
+    const body = clipTextKeep(text, CHAT_TEXT_MAX);
+    if (!body) return;
     const now = Date.now();
     const msg = {
       id: rid('m'), by: clientId, nick: me.name, style: styleOf(me), consonant: me.consonant || '',
-      color: me.color, exp: me.exp || 'smile', text: text, at: now, rev: now
+      color: me.color, exp: me.exp || 'smile', text: body, at: now, rev: now
     };
     if (replyTo) {
       msg.reply = { id: replyTo.id, nick: replyTo.nick, by: replyTo.by, text: clipText(replyTo.text, 120) };
       const tag = '@' + replyTo.nick;
-      if (String(text).toLowerCase().indexOf(tag.toLowerCase()) < 0) msg.text = tag + ' ' + text;
+      if (String(body).toLowerCase().indexOf(tag.toLowerCase()) < 0) msg.text = tag + ' ' + body;
     }
     const over = pushChat(msg);
     clearReply();
-    saveLocal(); renderChat(); publishState(60);
+    saveLocal(); renderChat();
+    /* 글 한 건만 자기 경로에 원자적으로 쓴다 — 다른 피클의 동시 입력과 섞이지 않는다 */
+    dbChatPut(msg);
+    publishState(60);
     if (over > 0) toast('오래된 메시지 ' + over + '개를 자동 정리했습니다 (최대 ' + CHAT_MAX + '개 보관)', 3400);
     if (mentionsAI(msg.text)) askAI(msg.text, msg);
+  }
+
+  /* ───────────── 📌 공지 고정 ───────────── */
+  function renderNotice() {
+    const bar = $('#noticeBanner');
+    if (!bar) return;
+    const n = doc.notice;
+    if (!n || !n.text) { bar.hidden = true; return; }
+    bar.hidden = false;
+    const t = $('#noticeText');
+    if (t) t.textContent = n.text;
+    const w = $('#noticeWho');
+    if (w) w.textContent = '— ' + (n.nick || '피클') + ' · ' + nowStr(n.at);
+    const u = $('#btnNoticeUnpin');
+    if (u) u.hidden = false;
+  }
+  function pinNotice(m) {
+    if (!me) { openOnboard(true); return; }
+    if (!m || m.kind === 'sys') return;
+    doc.notice = {
+      id: rid('n'), msgId: m.id, text: clipTextKeep(m.text, 400),
+      nick: m.nick || '피클', by: m.by || '', at: Date.now()
+    };
+    saveLocal(); renderNotice(); renderChat();
+    if (net.mode === 'firebase') fbPutPath('/state/notice.json', doc.notice); else publishState(60);
+    toast('📌 회의실 상단에 공지로 고정했습니다', 3000);
+  }
+  function unpinNotice() {
+    if (!doc.notice) return;
+    doc.notice = null;
+    saveLocal(); renderNotice(); renderChat();
+    if (net.mode === 'firebase') fbDelPath('/state/notice.json'); else publishState(60);
+    toast('📌 공지를 내렸습니다');
+  }
+
+  /* ───────────── 💻 말풍선 → 작업실 일감 ───────────── */
+  function addTaskRecord(title, extra) {
+    const t = Object.assign({
+      id: rid('t'), title: clipTextKeep(title, 120), status: 'todo', by: clientId, nick: me ? me.name : '',
+      link: '', assignee: '', assigneeId: '', assigneeColor: '', assigneeStyle: '', assigneeConsonant: '',
+      at: Date.now(), updatedAt: Date.now()
+    }, extra || {});
+    doc.tasks.push(t);
+    dbTaskPut(t);
+    return t;
+  }
+  function sendMsgToWork(m) {
+    if (!me) { openOnboard(true); return; }
+    if (!m || m.kind === 'sys') return;
+    const title = clipTextKeep(String(m.text).replace(/^(\s*@\S+)+\s*/, ''), 120) || '(내용 없음)';
+    addTaskRecord(title, { fromMsg: m.id, fromNick: m.nick || '' });
+    saveLocal(); renderWork(); publishState(60);
+    const b = $('#taskBadge');
+    if (b) { b.hidden = false; setTimeout(function () { b.hidden = true; }, 2400); }
+    toast('💻 작업실 「오늘 할 일」에 추가했습니다 · ' + clipText(title, 26), 3200);
   }
 
   function renderPins() {
@@ -1358,7 +1726,7 @@
       }).join('');
     });
   }
-  function renderAll() { renderChat(); renderPins(); renderWork(); }
+  function renderAll() { renderChat(); renderPins(); renderWork(); renderNotice(); }
 
   /* ───────────── 작업자 드롭다운 ───────────── */
   function renderAssigneeOptions() {
@@ -1424,7 +1792,10 @@
     renderChars(); renderPeople();
     $('#statusInput').value = me.status || '';
     if (first) {
-      doc.chat.push({ id: rid('m'), kind: 'sys', text: (me.name + ' 님이 비서실에 들어왔습니다'), at: Date.now(), rev: Date.now() });
+      const sys = { id: rid('m'), kind: 'sys', text: (me.name + ' 님이 비서실에 들어왔습니다'), at: Date.now(), rev: Date.now() };
+      doc.chat.push(sys);
+      seenChat.add(sys.id);
+      dbChatPut(sys);
       publishState(80);
     }
     toast(me.name + ' 님 입장! 방 코드 #' + ROOM);
@@ -1492,6 +1863,139 @@
     } finally {
       aiCfg = backup;   // 테스트는 저장하지 않는다
     }
+  }
+
+  /* ───────────── 회의실 입력 도우미 (여러 줄) ───────────── */
+  function softKeyboard() {
+    try { return !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches); } catch (e) { return false; }
+  }
+  function chatValue() { const ta = $('#chatInput'); return ta ? String(ta.value || '').trim() : ''; }
+  function clearChatInput() {
+    const ta = $('#chatInput');
+    if (!ta) return;
+    ta.value = '';
+    if (ta._grow) ta._grow();
+    const c = $('#charCount');
+    if (c) { c.textContent = '0 / ' + CHAT_TEXT_MAX; c.classList.remove('near'); }
+  }
+
+  /* ───────────── 🔒 방 비밀번호 (화면 잠금) ─────────────
+     · 비밀번호는 해시로만 저장해 state/lock 에 공유한다.
+     · 설정·변경·해제는 항상 UI에서 사용자가 직접 한다(자동으로 걸지 않는다). */
+  const UNLOCK_KEY = 'pjo_unlock_' + ROOM;
+  function fnvHex(s) {
+    let a = 0x811c9dc5, b = 0x01000193;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      a = (a ^ c) * 16777619 >>> 0;
+      b = (b + c * 31) >>> 0;
+    }
+    return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+  }
+  async function sha256Hex(s) {
+    const text = String(s == null ? '' : s);
+    try {
+      if (window.crypto && crypto.subtle && crypto.subtle.digest && window.TextEncoder) {
+        const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+        return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+      }
+    } catch (e) { /* http 등에서는 아래 대체 해시 */ }
+    return 'x' + fnvHex(text) + fnvHex(text.split('').reverse().join(''));
+  }
+  function lockOn() { return !!(doc.lock && doc.lock.h); }
+  function unlocked() { return !lockOn() || store(UNLOCK_KEY) === doc.lock.h; }
+  function renderLockUi() {
+    const locked = lockOn() && !unlocked();
+    document.body.classList.toggle('is-locked', locked);
+    const gate = $('#lockGate');
+    if (gate) gate.hidden = !locked;
+    const info = $('#lockGateInfo');
+    if (info) {
+      info.textContent = lockOn()
+        ? ((doc.lock.by ? doc.lock.by + ' 님이 ' : '') + '비밀번호를 걸어 둔 방입니다 · 비밀번호를 입력해 주세요')
+        : '비밀번호를 입력하면 회의실·작업실 내용을 볼 수 있습니다.';
+    }
+    const rc = $('#lockRoomCode');
+    if (rc) rc.textContent = ROOM;
+    const btn = $('#btnRoomLock');
+    if (btn) {
+      btn.classList.toggle('is-on', lockOn());
+      btn.textContent = lockOn() ? '🔒 방 잠금 켜짐' : '🔓 방 비밀번호';
+    }
+    const cur = $('#lockCurField');
+    if (cur) cur.hidden = !lockOn();
+    const rm = $('#btnLockRemove');
+    if (rm) rm.hidden = !lockOn();
+    const line = $('#lockStateLine');
+    if (line) {
+      line.textContent = lockOn()
+        ? ('지금 이 방은 잠겨 있습니다' + (doc.lock.by ? ' · ' + doc.lock.by + ' 님이 설정' : ''))
+        : '아직 비밀번호가 없습니다. 링크를 아는 사람은 누구나 들어옵니다.';
+    }
+  }
+  function lockErr(msg) { const e = $('#lockModalErr'); if (e) e.textContent = msg || ''; }
+  function openLockModal() {
+    if (!me) { openOnboard(true); return; }
+    const c = $('#lockCur'); if (c) c.value = '';
+    ['#lockNew', '#lockNew2'].forEach(function (s) { const el = $(s); if (el) el.value = ''; });
+    lockErr('');
+    renderLockUi();
+    $('#lockModal').hidden = false;
+    const f = lockOn() ? $('#lockCur') : $('#lockNew');
+    if (f) f.focus();
+  }
+  async function verifyCurrentLock() {
+    if (!lockOn()) return true;
+    const el = $('#lockCur');
+    const h = await sha256Hex(String(doc.lock.salt || '') + ':' + String((el && el.value) || ''));
+    return h === doc.lock.h;
+  }
+  async function applyLock() {
+    lockErr('');
+    if (!me) { toast('먼저 입장해 주세요'); return; }
+    if (lockOn() && !(await verifyCurrentLock())) { lockErr('지금 비밀번호가 맞지 않습니다'); return; }
+    const pw = String(($('#lockNew') && $('#lockNew').value) || '');
+    const pw2 = String(($('#lockNew2') && $('#lockNew2').value) || '');
+    if (pw.length < 4) { lockErr('새 비밀번호를 4자 이상 넣어 주세요'); return; }
+    if (pw !== pw2) { lockErr('새 비밀번호 확인이 다릅니다'); return; }
+    const had = lockOn();
+    const salt = rid('s').replace(/[^a-z0-9]/gi, '');
+    const l = { v: 1, h: await sha256Hex(salt + ':' + pw), salt: salt, at: Date.now(), by: me.name };
+    doc.lock = l;
+    store(UNLOCK_KEY, l.h);
+    saveLocal(); renderLockUi();
+    if (net.mode === 'firebase') fbPutPath('/state/lock.json', l); else publishState(60);
+    $('#lockModal').hidden = true;
+    toast(had ? '🔒 방 비밀번호를 바꿨습니다' : '🔒 방 비밀번호를 설정했습니다 · 링크로 들어오면 비밀번호를 물어봅니다', 3400);
+  }
+  async function removeLock() {
+    lockErr('');
+    if (!lockOn()) { $('#lockModal').hidden = true; return; }
+    if (!(await verifyCurrentLock())) { lockErr('지금 비밀번호가 맞지 않습니다'); return; }
+    if (!window.confirm('방 비밀번호를 해제할까요?\n링크를 아는 사람은 누구나 회의실·작업실 내용을 보게 됩니다.')) return;
+    doc.lock = null;
+    unstore(UNLOCK_KEY);
+    saveLocal(); renderLockUi();
+    if (net.mode === 'firebase') fbDelPath('/state/lock.json'); else publishState(60);
+    $('#lockModal').hidden = true;
+    toast('🔓 방 잠금을 해제했습니다');
+  }
+  async function tryUnlock() {
+    if (!lockOn()) { renderLockUi(); return; }
+    const el = $('#lockPw');
+    const err = $('#lockErr');
+    const h = await sha256Hex(String(doc.lock.salt || '') + ':' + String((el && el.value) || ''));
+    if (h !== doc.lock.h) {
+      if (err) err.textContent = '비밀번호가 맞지 않습니다';
+      if (el) el.select();
+      return;
+    }
+    if (err) err.textContent = '';
+    if (el) el.value = '';
+    store(UNLOCK_KEY, doc.lock.h);
+    renderLockUi();
+    if (!me) openOnboard(true); else publishPresence(true);
+    toast('🔓 방에 들어왔습니다');
   }
 
   /* ───────────── 초대 링크 ───────────── */
@@ -1579,6 +2083,10 @@
     if ($('#chatLog')) $('#chatLog').addEventListener('click', function (e) {
       const dm = e.target.closest('[data-delmsg]');
       if (dm) { e.preventDefault(); deleteChatMsg(dm.dataset.delmsg); return; }
+      const nt = e.target.closest('[data-notice]');
+      if (nt) { e.preventDefault(); pinNotice(findMsg(nt.dataset.notice)); return; }
+      const tw = e.target.closest('[data-towork]');
+      if (tw) { e.preventDefault(); sendMsgToWork(findMsg(tw.dataset.towork)); return; }
       const rb = e.target.closest('[data-reply]');
       if (rb) { setReply(rb.dataset.reply); return; }
       const rx = e.target.closest('[data-react]');
@@ -1592,6 +2100,30 @@
     });
     const rbCancel = $('#replyCancel');
     if (rbCancel) rbCancel.addEventListener('click', clearReply);
+
+    /* 전체 / @내 멘션·@모두 필터 */
+    const mf = $('#mentionFilter');
+    if (mf) mf.addEventListener('click', function (e) {
+      const b = e.target.closest('[data-filter]');
+      if (!b) return;
+      setChatFilter(b.dataset.filter);
+    });
+
+    /* 📌 공지 배너 해제 · 🔒 방 비밀번호 */
+    const nu = $('#btnNoticeUnpin');
+    if (nu) nu.addEventListener('click', unpinNotice);
+    const lkBtn = $('#btnRoomLock');
+    if (lkBtn) lkBtn.addEventListener('click', openLockModal);
+    const lkClose = $('#btnLockClose');
+    if (lkClose) lkClose.addEventListener('click', function () { $('#lockModal').hidden = true; });
+    const lkSave = $('#btnLockSave');
+    if (lkSave) lkSave.addEventListener('click', applyLock);
+    const lkRm = $('#btnLockRemove');
+    if (lkRm) lkRm.addEventListener('click', removeLock);
+    const lkEnter = $('#btnLockEnter');
+    if (lkEnter) lkEnter.addEventListener('click', tryUnlock);
+    const lkPw = $('#lockPw');
+    if (lkPw) lkPw.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); tryUnlock(); } });
 
     /* 🧹 글 청소 도구 */
     const keepBtn = $('#btnKeepRecent');
@@ -1614,9 +2146,9 @@
     if (aiBtn) aiBtn.addEventListener('click', function () {
       if (!me) { openOnboard(true); return; }
       if (!aiOn()) { openAiModal(); toast('AI 비서를 켜고 API 키를 넣으면 회의실에서 답합니다'); return; }
-      const v = ($('#chatInput').value || '').trim();
+      const v = chatValue();
       if (v) {
-        $('#chatInput').value = '';
+        clearChatInput();
         sendChat(mentionsAI(v) ? v : ('@' + aiName() + ' ' + v));
         return;
       }
@@ -1624,12 +2156,42 @@
       sendChat(q);
     });
 
+    /* 회의실 입력: 한 줄 input → 여러 줄 textarea (Enter 전송 · Shift+Enter 줄바꿈) */
+    const ta = $('#chatInput');
+    if (ta) {
+      const grow = function () {
+        ta.style.height = 'auto';
+        ta.style.height = Math.min(ta.scrollHeight || 44, 168) + 'px';
+        const c = $('#charCount');
+        if (c) {
+          const n = ta.value.length;
+          c.textContent = n + ' / ' + CHAT_TEXT_MAX;
+          c.classList.toggle('near', n > CHAT_TEXT_MAX * 0.9);
+        }
+      };
+      ta._grow = grow;
+      ta.addEventListener('input', grow);
+      ta.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter') return;
+        if (e.isComposing || e.keyCode === 229) return;   // 한글 조합 중 Enter 무시
+        if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (softKeyboard()) return;                         // 모바일은 Enter = 줄바꿈, 전송은 버튼
+        e.preventDefault();
+        const v = chatValue();
+        if (!v) return;
+        if (!me) { openOnboard(true); return; }
+        clearChatInput();
+        sendChat(v);
+      });
+      grow();
+    }
+
     $('#chatForm').addEventListener('submit', function (e) {
       e.preventDefault();
-      const v = $('#chatInput').value.trim();
+      const v = chatValue();
       if (!v) return;
       if (!me) { openOnboard(true); return; }
-      $('#chatInput').value = '';
+      clearChatInput();
       sendChat(v);
     });
 
@@ -1637,9 +2199,10 @@
       e.preventDefault();
       const v = $('#pinInput').value.trim();
       if (!v || !me) return;
-      doc.pins.push({ id: rid('p'), text: v, nick: me.name, by: clientId, at: Date.now() });
+      const p = { id: rid('p'), text: v, nick: me.name, by: clientId, at: Date.now() };
+      doc.pins.push(p);
       $('#pinInput').value = '';
-      saveLocal(); renderPins(); publishState(60);
+      saveLocal(); renderPins(); dbPinPut(p); publishState(60);
     });
     $('#pinList').addEventListener('click', function (e) {
       const b = e.target.closest('[data-unpin]'); if (!b) return;
@@ -1647,7 +2210,9 @@
       doc.pins = doc.pins.filter(function (p) { return p.id !== pid; });
       doc.del = doc.del || { pins: [], tasks: [], chat: [] };
       doc.del.pins = (doc.del.pins || []).concat([{ id: pid, at: Date.now() }]).slice(-200);
-      saveLocal(); renderPins(); publishState(60);
+      saveLocal(); renderPins();
+      dbTombstone('pins', [pid]); dbDelItem('pins', pid);
+      publishState(60);
     });
 
     $('#taskForm').addEventListener('submit', function (e) {
@@ -1659,11 +2224,10 @@
       if (linkRaw && !link) { toast('결과 링크는 http:// 또는 https:// 주소로 넣어 주세요'); return; }
       const assId = $('#taskAssignee').value;
       const ass = assId ? liveMembers().find(function (p) { return p.id === assId; }) : null;
-      doc.tasks.push({
-        id: rid('t'), title: v, status: 'todo', by: clientId, nick: me.name, link: link || '',
+      const task = addTaskRecord(v, {
+        link: link || '',
         assignee: ass ? ass.name : '', assigneeId: ass ? ass.id : '',
-        assigneeColor: ass ? ass.color : '', assigneeStyle: ass ? styleOf(ass) : '', assigneeConsonant: ass ? (ass.consonant || '') : '',
-        at: Date.now(), updatedAt: Date.now()
+        assigneeColor: ass ? ass.color : '', assigneeStyle: ass ? styleOf(ass) : '', assigneeConsonant: ass ? (ass.consonant || '') : ''
       });
       $('#taskInput').value = '';
       if ($('#taskLink')) $('#taskLink').value = '';
@@ -1683,7 +2247,7 @@
         if (raw.trim() && !url) { toast('http:// 또는 https:// 주소 형식을 확인해 주세요'); return; }
         task.link = url;
         task.updatedAt = Date.now();
-        saveLocal(); renderWork(); publishState(60);
+        saveLocal(); renderWork(); dbTaskPut(task); publishState(60);
         toast(url ? '결과 링크를 저장했습니다' : '결과 링크를 지웠습니다');
         return;
       }
@@ -1692,7 +2256,9 @@
         doc.tasks = doc.tasks.filter(function (t) { return t.id !== tid; });
         doc.del = doc.del || { pins: [], tasks: [], chat: [] };
         doc.del.tasks = (doc.del.tasks || []).concat([{ id: tid, at: Date.now() }]).slice(-200);
-        saveLocal(); renderWork(); publishState(60);
+        saveLocal(); renderWork();
+        dbTombstone('tasks', [tid]); dbDelItem('tasks', tid);
+        publishState(60);
         return;
       }
       if (mv) {
@@ -1700,7 +2266,7 @@
         const task = doc.tasks.find(function (x) { return x.id === card.dataset.task; });
         if (!task) return;
         task.status = mv.dataset.move; task.updatedAt = Date.now();
-        saveLocal(); renderWork(); publishState(60);
+        saveLocal(); renderWork(); dbTaskPut(task); publishState(60);
       }
     });
     /* 드래그 앤 드롭 */
@@ -1720,7 +2286,7 @@
         if (!task) return;
         task.status = col.dataset.status; task.updatedAt = Date.now();
         dragId = null;
-        saveLocal(); renderWork(); publishState(60);
+        saveLocal(); renderWork(); dbTaskPut(task); publishState(60);
       });
     });
 
@@ -1841,7 +2407,10 @@
     renderAll();
     renderChars();
     renderPeople();
-    if (!me) openOnboard(true);
+    renderLockUi();
+    const lockedNow = lockOn() && !unlocked();
+    if (lockedNow) { if ($('#lockPw')) $('#lockPw').focus(); }
+    else if (!me) openOnboard(true);
     else { publishPresence(true); }
 
     if (fb.url) startFirebase();

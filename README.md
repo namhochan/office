@@ -35,6 +35,19 @@
   - API 키는 **그 브라우저의 localStorage에만** 저장되고 GitHub·MQTT·방 상태로 절대 전송되지 않습니다.
   - 기본값: 이름 `자비스`, OpenAI `gpt-4o-mini`, Gemini `gemini-2.5-flash`(무료 티어).
 
+## ✨ 회의실 새 기능 (2026-11-28)
+
+- **여러 줄 긴 글**: 입력창이 여러 줄 `<textarea>`로 바뀌었고 **2,000자**까지 쓸 수 있습니다(오른쪽 아래 글자 수 카운터).
+  - 데스크톱: **Enter 전송 / Shift+Enter 줄바꿈** · 모바일: **Enter 줄바꿈 / `보내기` 버튼 전송**
+  - 줄바꿈은 말풍선에서 그대로 보입니다(`white-space: pre-wrap`). 한글 조합 중 Enter는 전송되지 않습니다.
+- **📌 공지 고정**: 말풍선의 **`📌 공지`** 버튼으로 그 글을 회의실 상단 노란 배너에 고정합니다(누구나 올리고 내릴 수 있음).
+  고정된 글은 말풍선에 `📌 공지` 표시가 붙고, 배너의 **`해제 ✕`** 로 내립니다.
+- **💻 일감 보내기**: 말풍선의 **`💻 일감`** 버튼을 누르면 그 글이 작업실 **`오늘 할 일`** 카드로 바로 들어갑니다(토스트 알림).
+- **@내 멘션·@모두 필터**: 회의실 상단 **`전체` / `@내 멘션·@모두`** 토글로 나를 부른 글(@내닉네임, @모두, 내 글에 달린 답글)만 모아 봅니다. 버튼에 건수가 표시됩니다.
+- **🔒 방 비밀번호**: 회의실 상단 **`🔒 방 비밀번호`**에서 직접 설정·변경·해제합니다. 걸어 두면 링크로 들어온 사람은
+  비밀번호를 넣기 전까지 회의실·작업실 내용이 보이지 않습니다(비밀번호는 해시로만 저장).
+  기존 방에는 자동으로 걸리지 않습니다. 화면 잠금이므로 방 코드를 아는 사람이 DB를 직접 열람하는 것까지 막지는 않습니다.
+
 ## 🧹 회의실 글 청소 · 삭제
 
 - 회의실 상단 **`🧹 최근 30개만 남기기`**: 확인 후 오래된 글을 지우고 최근 30개만 남깁니다.
@@ -59,7 +72,19 @@
 
 1. **기본 — Firebase Realtime Database (자동 연결)**
    - 별도 설정 없이 `https://pickle-office-db-default-rtdb.asia-southeast1.firebasedatabase.app` 에 바로 붙습니다(REST + SSE 스트리밍).
-   - 경로: `pickleOffice/<방코드>/state.json`, `pickleOffice/<방코드>/users/<클라이언트ID>.json`
+   - **글·안건·일감은 한 건 단위 경로에만 원자적으로 씁니다** — 두 피클이 동시에 써도 서로의 글이 사라지지 않습니다.
+     ```
+     state/chatMap/<메시지ID>        글 1건        (PUT)
+     state/pinsMap/<안건ID>          안건 1건      (PUT)
+     state/tasksMap/<일감ID>         일감 1건      (PUT)
+     state/del/chat/<메시지ID>       지운 글 표시  (PUT · 여러 건은 PATCH)
+     state/rosterMap/<닉네임>        접속 기록     (PUT)
+     state/notice.json               📌 공지
+     state/lock.json                 🔒 방 비밀번호(해시)
+     users/<클라이언트ID>            접속 중 표시 (5초 하트비트)
+     ```
+   - **구버전 호환**: 예전 피클이 쓰는 `state/chat` 배열(90여 건)과 `state/chatMap` 을 합쳐(`unionBy`) 보여 주고,
+     구버전 피클이 `state/chat` 에 새로 쓴 글도 그대로 읽어 표시합니다. `state.chat` 배열은 지우지 않고 그대로 둡니다.
    - `⚙️ DB 설정`에서 다른 Firebase URL을 넣거나 MQTT 공용 브로커로 전환할 수 있습니다.
 2. **선택 — MQTT over WebSocket (공용 브로커)**
    - `⚙️ DB 설정` → 「MQTT 공용 브로커로 전환」을 누른 경우에만 사용합니다(`pjo_mode=mqtt`).
@@ -107,9 +132,11 @@ pickle-office/v1/<방>/sync     # {"from":"<id>"} → 각 클라이언트가 상
 Firebase RTDB(REST)로 붙을 때의 경로:
 
 ```
-PUT/GET  <DB URL>/pickleOffice/<방>/state.json
-PUT/GET  <DB URL>/pickleOffice/<방>/users/<id>.json
-GET      같은 경로에 EventSource(text/event-stream)로 구독
+PUT    <DB URL>/pickleOffice/<방>/state/chatMap/<메시지ID>.json   # 글 1건
+PUT    <DB URL>/pickleOffice/<방>/state/rosterMap/<닉네임>.json   # 접속 기록
+PUT    <DB URL>/pickleOffice/<방>/state/del/chat/<메시지ID>.json  # 지운 글 표시
+PUT    <DB URL>/pickleOffice/<방>/users/<id>.json                 # 접속 중 표시
+GET    같은 경로에 EventSource(text/event-stream)로 구독
 ```
 
 ## 참고

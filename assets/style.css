@@ -390,8 +390,63 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus, textarea:f
 .msg.sys { align-self: center; max-width: 100%; }
 .msg.sys .text { background: #f7f2e7; border-style: dashed; color: var(--ink-2); font-size: 11.5px; border-radius: 999px; padding: 3px 12px; box-shadow: none; }
 .chat-empty, .empty { text-align: center; color: var(--ink-2); font-size: 12.5px; padding: 22px 8px; }
-.chat-input { display: flex; gap: 8px; padding: 10px; border-top: 3px solid var(--line); background: #fff; }
+.chat-input { display: flex; gap: 8px; padding: 10px; border-top: 3px solid var(--line); background: #fff; align-items: flex-end; }
 .chat-input input { flex: 1; }
+.chat-field { flex: 1; min-width: 0; position: relative; display: block; }
+.chat-input textarea {
+  width: 100%; min-height: 42px; max-height: 168px; resize: none; line-height: 1.55;
+  padding: 9px 74px 20px 11px; font-size: 13.5px; border-radius: 12px;
+  overflow-y: auto; white-space: pre-wrap; word-break: break-word;
+}
+.chat-input .char-count {
+  position: absolute; right: 10px; bottom: 5px; font-size: 10.5px; color: #b3a68f;
+  pointer-events: none; letter-spacing: .02em;
+}
+.chat-input .char-count.near { color: #c27a2f; font-weight: 800; }
+.chat-input .btn { flex: none; }
+
+/* 필터 토글 */
+.seg { display: inline-flex; border: 2px solid var(--line); border-radius: 999px; overflow: hidden; background: #fffdf8; }
+.seg-btn {
+  border: none; background: transparent; color: var(--ink-2); font-size: 11px; font-weight: 700;
+  padding: 3px 10px; white-space: nowrap; display: inline-flex; align-items: center; gap: 3px;
+}
+.seg-btn + .seg-btn { border-left: 2px solid var(--line); }
+.seg-btn:hover { background: #fff; color: var(--brand); }
+.seg-btn.is-on { background: var(--brand); color: #fff; }
+.seg-btn.is-on:hover { color: #fff; }
+.seg-n { background: rgba(255, 255, 255, .28); border-radius: 999px; padding: 0 5px; font-size: 9.5px; }
+.seg-btn:not(.is-on) .seg-n { background: var(--brand-soft); color: var(--brand); }
+.clean-btn.is-on { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+
+/* 📌 고정 공지 배너 */
+.notice-banner {
+  display: flex; align-items: flex-start; gap: 8px; padding: 8px 12px;
+  background: linear-gradient(#fff8e4, #fff3d6); border-bottom: 2px solid #ffdf9e;
+}
+.notice-banner[hidden] { display: none; }
+.notice-banner .nb-ico { flex: none; font-size: 13px; line-height: 1.5; }
+.notice-banner .nb-body { flex: 1; min-width: 0; font-size: 12px; line-height: 1.5; color: #6d5424; }
+.notice-banner .nb-body b { color: #a9781b; margin-right: 5px; font-size: 11px; }
+.notice-banner .nb-text { white-space: pre-wrap; word-break: break-word; }
+.notice-banner .nb-body small { display: block; font-size: 10px; color: #a8915f; margin-top: 1px; }
+.notice-banner .nb-unpin {
+  flex: none; border: 2px solid #eccf8c; background: #fffdf6; color: #a9781b;
+  border-radius: 999px; font-size: 10px; font-weight: 700; padding: 1px 8px; white-space: nowrap;
+}
+.notice-banner .nb-unpin:hover { background: #fff4d8; border-color: #d9b25f; }
+
+.msg.is-notice .text { border-color: #e9c46a; box-shadow: 0 0 0 3px #fff6dc, 0 2px 0 rgba(201,185,155,.22); }
+.msg .meta .pin-flag { color: #b8811b; }
+
+/* 🔒 방 잠금 */
+body.is-locked main, body.is-locked nav.tabs { visibility: hidden; }
+body.is-locked .topbar .topbtns, body.is-locked .topbar .roomchip { opacity: .35; pointer-events: none; }
+.lock-gate { z-index: 95; }
+.sheet.narrow { max-width: 380px; }
+.lock-gate .field input { font-size: 15px; letter-spacing: .04em; }
+.btn.btn-ghost.danger { color: #c2452f; }
+.btn.btn-ghost.danger:hover { background: #fdeeea; border-color: #f3c8bd; }
 
 .pin-card { border-radius: 0 18px 18px 18px; padding: 14px; display: grid; gap: 10px; align-content: start; }
 .pin-form { display: flex; gap: 6px; align-items: stretch; }
