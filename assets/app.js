@@ -519,27 +519,34 @@
     });
   }
 
-  /* ───────────── 개별 경로 원자 쓰기 ───────────── */
-  /* 개별 경로 쓰기 — fb.url + /pickleOffice/<방> + '/state/...' */
+  /* ───────────── 개별 경로 원자 쓰기 ─────────────
+     실패를 숨기면 "보낸 것처럼 보이는데 서버엔 없는" 상태가 된다. 응답 코드를 확인해
+     실패하면 화면에 알린다(같은 오류는 10초에 한 번만). */
   function fbUrl(p) { return fb.url.replace(/\/+$/, '') + '/pickleOffice/' + ROOM + p; }
-  function fbPutPath(p, val) {
+  let dbWarnAt = 0;
+  function dbWriteFail(method, p, detail) {
+    const log = (window.__pjoDbg = window.__pjoDbg || []);
+    log.push({ m: method, p: p, d: String(detail), t: Date.now() });
+    if (log.length > 50) log.shift();
+    if (Date.now() - dbWarnAt < 10000) return;
+    dbWarnAt = Date.now();
+    toast('⚠️ 서버 저장 실패 (' + detail + ') — 연결을 확인해 주세요', 5000);
+  }
+  function fbWrite(method, p, body) {
     if (net.mode !== 'firebase' || !fb.url) return;
+    let opts;
     try {
-      fetch(fbUrl(p), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(val) })
-        .catch(function () { /* */ });
-    } catch (e) { /* */ }
+      opts = body === undefined
+        ? { method: method }
+        : { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+      fetch(fbUrl(p), opts).then(function (res) {
+        if (!res.ok) dbWriteFail(method, p, res.status);
+      }).catch(function (err) { dbWriteFail(method, p, (err && err.message) || 'network'); });
+    } catch (e) { dbWriteFail(method, p, 'exception'); }
   }
-  function fbPatchPath(p, obj) {
-    if (net.mode !== 'firebase' || !fb.url) return;
-    try {
-      fetch(fbUrl(p), { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(obj) })
-        .catch(function () { /* */ });
-    } catch (e) { /* */ }
-  }
-  function fbDelPath(p) {
-    if (net.mode !== 'firebase' || !fb.url) return;
-    try { fetch(fbUrl(p), { method: 'DELETE' }).catch(function () { /* */ }); } catch (e) { /* */ }
-  }
+  function fbPutPath(p, val) { fbWrite('PUT', p, val); }
+  function fbPatchPath(p, obj) { fbWrite('PATCH', p, obj); }
+  function fbDelPath(p) { fbWrite('DELETE', p); }
   function dbChatPut(m) {
     if (!m || !m.id) return;
     fbPutPath('/state/chatMap/' + encodeURIComponent(m.id) + '.json', m);
