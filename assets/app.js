@@ -46,6 +46,8 @@
   const AI_ROLE_DEFAULT = '너는 "피클 합동 비서실"의 AI 비서다. 회의실 대화와 고정 안건을 읽고 한국어로 짧고 실무적으로 답한다. 필요하면 다음에 할 일을 2~3개로 제안한다.';
   const AI_MODELS = { openai: 'gpt-4o-mini', gemini: 'gemini-2.5-flash' };
   const PRESENCE_TTL = 24000;
+  const STALE_MAP_MS = 15 * 60000;    // 이 시간 넘게 자리비운 캐릭터는 오피스 맵에서 숨긴다
+  const STALE_KEEP_MS = 60 * 60000;   // 이 시간 넘은 접속 기록은 명단에서도 자동 정리
   const CHAT_MAX = 150;       // 채팅 자동 보관 상한 — 넘으면 가장 오래된 글부터 자동 정리
   const CHAT_KEEP = 30;       // 🧹 '최근 N개만 남기기' 기본 보관 수
   const CHAT_DEL_MAX = 300;   // 지운 글 표시(다른 화면에서 되살아나지 않게) 보관 수
@@ -233,14 +235,16 @@
       }).sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-CHAT_MAX),
       pins: arr(d.pins).sort((a, b) => (a.at || 0) - (b.at || 0)),
       tasks: arr(d.tasks),
-      roster: arr(d.roster).filter((r) => r && r.id).map(function (r) {
+      roster: dedupeNick(arr(d.roster).filter((r) => r && r.id).map(function (r) {
         return {
           id: String(r.id), name: r.name || '피클', style: styleOf(r), consonant: r.consonant || '',
-          color: r.color || '#7C5CFF', exp: r.exp || 'smile', ai: !!r.ai,
+          color: r.color || '#7C5CFF', exp: r.exp || 'smile', ai: !!r.ai, key: r.key || '',
           x: typeof r.x === 'number' ? r.x : null, y: typeof r.y === 'number' ? r.y : null,
           area: r.area || '', status: r.status || '', lastAt: r.lastAt || r.at || 0
         };
-      }).sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, ROSTER_MAX),
+      }), 'lastAt')
+        .filter((r) => Date.now() - (r.lastAt || 0) <= STALE_KEEP_MS)
+        .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, ROSTER_MAX),
       del: {
         pins: arr(del.pins).slice(-200), tasks: arr(del.tasks).slice(-200),
         chat: arr(del.chat).filter((x) => x && x.id).map((x) => ({ id: String(x.id), at: x.at || 0 })).slice(-CHAT_DEL_MAX)
@@ -286,7 +290,7 @@
       .sort((a, b) => (a.at || 0) - (b.at || 0));
     const tasks = unionBy(l.tasks, i.tasks, 'updatedAt')
       .filter((t) => !(taskDel.has(t.id) && taskDel.get(t.id) >= (t.updatedAt || 0)));
-    const rosterMerged = unionBy(l.roster, i.roster, 'lastAt')
+    const rosterMerged = dedupeNick(unionBy(l.roster, i.roster, 'lastAt'), 'lastAt')
       .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, ROSTER_MAX);
     return {
       v: 1,
@@ -509,15 +513,25 @@
   function fromDb(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return normalise({});
     const d = (raw.del && typeof raw.del === 'object') ? raw.del : {};
+    const rosterAll = unionBy(mapVals(raw.roster), mapVals(raw.rosterMap), 'lastAt');
+    /* 1시간 넘은 rosterMap 키는 화면에서 사라질 뿐 아니라 DB에서도 정리 대상으로 모아 둔다 */
+    const t = Date.now();
+    rosterAll.forEach(function (r) {
+      if (r && r.key && t - (r.lastAt || 0) > STALE_KEEP_MS && staleRosterKeys.indexOf(r.key) < 0) {
+        staleRosterKeys.push(r.key);
+      }
+    });
+    if (staleRosterKeys.length > 200) staleRosterKeys = staleRosterKeys.slice(-200);
     return normalise({
       chat: unionBy(mapVals(raw.chat), mapVals(raw.chatMap), 'rev'),
       pins: unionBy(mapVals(raw.pins), mapVals(raw.pinsMap), 'at'),
       tasks: unionBy(mapVals(raw.tasks), mapVals(raw.tasksMap), 'updatedAt'),
-      roster: unionBy(mapVals(raw.roster), mapVals(raw.rosterMap), 'lastAt'),
+      roster: rosterAll,
       del: { chat: mapVals(d.chat), pins: mapVals(d.pins), tasks: mapVals(d.tasks) },
       notice: raw.notice, lock: raw.lock, ts: raw.ts || 0
     });
   }
+  let staleRosterKeys = [];
 
   /* ───────────── 개별 경로 원자 쓰기 ─────────────
      실패를 숨기면 "보낸 것처럼 보이는데 서버엔 없는" 상태가 된다. 응답 코드를 확인해
@@ -833,7 +847,10 @@
       status: p.status || '', key: p.key || '', lastAt: p.lastAt || p.at || Date.now()
     };
     doc.roster = Array.isArray(doc.roster) ? doc.roster : [];
-    const i = doc.roster.findIndex(function (r) { return r.id === rec.id; });
+    /* 같은 닉네임이면 id가 달라도 같은 사람으로 합친다 */
+    const i = doc.roster.findIndex(function (r) {
+      return r && (r.id === rec.id || (nickKeyOf(r.name) && nickKeyOf(r.name) === nickKeyOf(rec.name)));
+    });
     let isNew = false;
     if (i >= 0) {
       if ((doc.roster[i].lastAt || 0) > rec.lastAt) return;
@@ -982,20 +999,43 @@
     return out;
   }
 
-  /* 접속 중 + 최근 다녀간(오프라인) 피클을 한 번에 */
+  /* 접속 중 + 최근 다녀간(오프라인) 피클을 한 번에
+     · 같은 닉네임(공백·👑 제외)은 한 사람으로 묶는다 — 옛 접속 기록이 쌓여도 캐릭터가 늘지 않는다.
+     · 15분 넘게 자리비운 캐릭터는 맵에 그리지 않는다('최근 다녀간 피클'에만 남는다). */
+  function nickKeyOf(name) {
+    return String(name == null ? '' : name).replace(/👑/g, '').replace(/\s+/g, '').toLowerCase();
+  }
+  /* 같은 닉네임은 가장 최근(timeKey) 1명만 남긴다 */
+  function dedupeNick(list, timeKey) {
+    const out = new Map();
+    (list || []).forEach(function (p) {
+      if (!p || !p.id) return;
+      const k = nickKeyOf(p.name) || String(p.id);
+      const prev = out.get(k);
+      if (!prev) { out.set(k, p); return; }
+      if ((p[timeKey] || 0) > (prev[timeKey] || 0)) out.set(k, p);
+    });
+    return Array.from(out.values());
+  }
   function mapMembers() {
     const t = Date.now();
-    const online = [];
-    roster.forEach(function (p) { if (p && p.id && t - (p.at || 0) < PRESENCE_TTL) online.push(p); });
+    const onlineAll = [];
+    roster.forEach(function (p) { if (p && p.id && t - (p.at || 0) < PRESENCE_TTL) onlineAll.push(p); });
+    const online = dedupeNick(onlineAll, 'at');
     const onlineIds = new Set(online.map(function (p) { return p.id; }));
-    const offline = (doc.roster || []).filter(function (r) {
-      return r && r.id && !onlineIds.has(r.id);
-    }).slice(0, 24).map(function (r) {
-      return {
-        id: r.id, name: r.name, style: styleOf(r), consonant: r.consonant, color: r.color, exp: r.exp,
-        x: r.x, y: r.y, area: r.area, status: r.status, at: r.lastAt, off: true
-      };
-    });
+    const onlineNicks = new Set(online.map(function (p) { return nickKeyOf(p.name); }));
+    const offline = dedupeNick((doc.roster || []).filter(function (r) {
+      return r && r.id && !onlineIds.has(r.id) && !onlineNicks.has(nickKeyOf(r.name));
+    }), 'lastAt')
+      .filter(function (r) { return t - (r.lastAt || 0) <= STALE_MAP_MS; })
+      .sort(function (a, b) { return (b.lastAt || 0) - (a.lastAt || 0); })
+      .slice(0, 16)
+      .map(function (r) {
+        return {
+          id: r.id, name: r.name, style: styleOf(r), consonant: r.consonant, color: r.color, exp: r.exp,
+          x: r.x, y: r.y, area: r.area, status: r.status, at: r.lastAt, off: true
+        };
+      });
     return { online: online, all: online.concat(offline) };
   }
 
@@ -1098,16 +1138,26 @@
   /* ───────────── 렌더: 접속자 ───────────── */
   function liveMembers() {
     const t = Date.now();
-    const out = Array.from(roster.values()).filter(function (p) { return p && p.id && p.id !== clientId && (t - (p.at || 0) < PRESENCE_TTL); });
-    if (me) out.unshift(Object.assign(myPresence(), { _me: true }));
-    return out;
+    const others = Array.from(roster.values()).filter(function (p) {
+      return p && p.id && p.id !== clientId && (t - (p.at || 0) < PRESENCE_TTL);
+    });
+    const mine = me ? [Object.assign(myPresence(), { _me: true })] : [];
+    const myNick = mine.length ? nickKeyOf(mine[0].name) : '';
+    return mine.concat(dedupeNick(others, 'at').filter(function (p) {
+      return !myNick || nickKeyOf(p.name) !== myNick;
+    }));
   }
   function recentMembers() {
-    const liveIds = new Set(liveMembers().map(function (p) { return p.id; }));
-    liveIds.add(clientId);
-    return (doc.roster || []).filter(function (r) {
-      return r && r.id && !liveIds.has(r.id);
-    }).slice(0, RECENT_SHOW);
+    const live = liveMembers();
+    const liveIds = new Set(live.map(function (p) { return p.id; }));
+    const liveNicks = new Set(live.map(function (p) { return nickKeyOf(p.name); }));
+    const t = Date.now();
+    return dedupeNick((doc.roster || []).filter(function (r) {
+      return r && r.id && !liveIds.has(r.id) && !liveNicks.has(nickKeyOf(r.name));
+    }), 'lastAt')
+      .filter(function (r) { return t - (r.lastAt || 0) <= STALE_KEEP_MS; })   // 1시간 지난 기록은 명단에서도 정리
+      .sort(function (a, b) { return (b.lastAt || 0) - (a.lastAt || 0); })
+      .slice(0, RECENT_SHOW);
   }
   function renderPeople() {
     const ul = $('#peopleList');
@@ -1702,8 +1752,6 @@
     const title = clipTextKeep(String(m.text).replace(/^(\s*@\S+)+\s*/, ''), 120) || '(내용 없음)';
     addTaskRecord(title, { fromMsg: m.id, fromNick: m.nick || '' });
     saveLocal(); renderWork(); publishState(60);
-    const b = $('#taskBadge');
-    if (b) { b.hidden = false; setTimeout(function () { b.hidden = true; }, 2400); }
     toast('💻 작업실 「오늘 할 일」에 추가했습니다 · ' + clipText(title, 26), 3200);
   }
 
@@ -1731,6 +1779,8 @@
   function renderWork() {
     const cols = { todo: [], doing: [], done: [] };
     doc.tasks.forEach(function (t) { (cols[t.status] || cols.todo).push(t); });
+    const tb = $('#taskBadge');
+    if (tb) { tb.hidden = cols.todo.length === 0; tb.textContent = String(cols.todo.length); }
     Object.keys(cols).forEach(function (k) {
       const ul = $('.task-list[data-list="' + k + '"]');
       if (!ul) return;
@@ -2422,6 +2472,30 @@
       if (t - (p.at || 0) > PRESENCE_TTL) { roster.delete(id); changed = true; }
     });
     if (changed) { renderChars(); renderPeople(); scheduleRosterSync(); }
+    purgeStaleRoster(t);
+  }
+
+  /* 1시간 넘게 안 보인 접속 기록은 명단에서 지우고, DB의 rosterMap 키도 함께 정리한다
+     (같은 닉네임 유령 레코드가 계속 쌓이지 않게) */
+  let lastPurgeAt = 0;
+  function purgeStaleRoster(t) {
+    const now = t || Date.now();
+    if (now - lastPurgeAt < 60000) return;
+    lastPurgeAt = now;
+    const list = Array.isArray(doc.roster) ? doc.roster : [];
+    const stale = list.filter(function (r) { return r && now - (r.lastAt || 0) > STALE_KEEP_MS; });
+    /* 스냅샷에서 이미 걸러진 오래된 rosterMap 키도 함께 지운다 */
+    const keys = stale.map(function (r) { return r.key; }).filter(Boolean).concat(staleRosterKeys);
+    if (net.mode === 'firebase' && keys.length) {
+      const uniq = Array.from(new Set(keys)).slice(0, 100);
+      uniq.forEach(function (k) { fbDelPath('/state/rosterMap/' + encodeURIComponent(k) + '.json'); });
+      staleRosterKeys = staleRosterKeys.filter(function (k) { return uniq.indexOf(k) < 0; });
+    }
+    if (!stale.length) return;
+    const gone = new Set(stale.map(function (r) { return r.id; }));
+    doc.roster = list.filter(function (r) { return !gone.has(r.id); });
+    saveLocal();
+    renderChars(); renderPeople();
   }
 
   /* ───────────── 시작 ───────────── */
@@ -2445,6 +2519,7 @@
     if (fb.url) startFirebase();
     else connectMqtt();
 
+    setTimeout(function () { purgeStaleRoster(Date.now()); }, 4000);
     setInterval(tick, 5000);
     setInterval(prune, 4000);
   }
