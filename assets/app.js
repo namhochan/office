@@ -1060,6 +1060,8 @@
         }
         roster.clear();
         next.forEach(function (v, k) { roster.set(k, v); touchRoster(v); });
+        /* 전체 스냅샷이 오면 내 기록이 빠지므로 다시 넣는다 — 내 캐릭터가 잠깐 '자리비움'으로 깜빡이던 문제 */
+        if (me) roster.set(clientId, myPresence());
       } else if (seg.length === 1) {
         const id = seg[0];
         if (id === clientId) return;
