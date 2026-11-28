@@ -3050,7 +3050,9 @@
     if (ta) {
       const grow = function () {
         ta.style.height = 'auto';
-        ta.style.height = Math.min(ta.scrollHeight || 44, 168) + 'px';
+        /* 빈 입력창은 한 줄로 고정 — 긴 안내문이 여러 줄로 늘어 입력줄을 키우지 않게 */
+        const h = ta.value ? Math.min(ta.scrollHeight || 44, 168) : 44;
+        ta.style.height = Math.max(44, h) + 'px';
         const c = $('#charCount');
         if (c) {
           const n = ta.value.length;
