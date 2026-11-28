@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261128v">
+<link rel="stylesheet" href="assets/style.css?v=20261128w">
 </head>
 <body>
 
@@ -206,9 +206,9 @@
           </div>
           <div class="chat-clean">
             <button class="btn btn-ghost clean-btn view-btn" type="button" id="btnMeetMap" aria-pressed="false"
-                    title="회의실 위에 오피스 맵을 펼칩니다 (기본은 접힘)">🗺️ <span class="cl">맵 보기</span></button>
+                    title="회의실 위에 오피스 맵을 펼칩니다 (기본은 접힘)">🗺️ <span class="cl">맵 보기</span><span class="cs">맵</span></button>
             <button class="btn btn-ghost clean-btn view-btn" type="button" id="btnBigChat" aria-pressed="false"
-                    title="상단 헤더와 맵을 접고 채팅창을 화면 가득 크게 봅니다">⛶ <span class="cl">카톡 크게 보기</span></button>
+                    title="상단 헤더와 맵을 접고 채팅창을 화면 가득 크게 봅니다">⛶ <span class="cl">카톡 크게 보기</span><span class="cs">크게</span></button>
             <div class="seg" id="mentionFilter" role="group" aria-label="회의실 글 거르기">
               <button class="seg-btn is-on" type="button" data-filter="all" aria-pressed="true">전체</button>
               <button class="seg-btn" type="button" data-filter="mine" aria-pressed="false">@내 멘션·@모두<span class="seg-n" id="mineCallCount" hidden>0</span></button>
@@ -588,7 +588,7 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
 </div>
 
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/avatar.js?v=20261128v"></script>
-<script src="assets/app.js?v=20261128v"></script>
+<script src="assets/avatar.js?v=20261128w"></script>
+<script src="assets/app.js?v=20261128w"></script>
 </body>
 </html>

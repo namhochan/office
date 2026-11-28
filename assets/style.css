@@ -299,10 +299,13 @@ input[type="text"]:focus, input[type="password"]:focus, select:focus, textarea:f
 /* ── 회의실 ───────────────────────────────── */
 .meeting-grid { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 14px; align-items: stretch; }
 .chat-card { border-radius: 0 18px 18px 18px; display: flex; flex-direction: column; height: min(72vh, 680px); overflow: hidden; }
-.chat-head { padding: 12px 14px 8px; border-bottom: 2px dashed var(--line); display: flex; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
-.chat-head .ch-title { min-width: 0; flex: 1; }
-.chat-clean { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.chat-head { padding: 12px 14px 8px; border-bottom: 2px dashed var(--line); display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.chat-head .ch-title { min-width: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.chat-head .ch-title .hint { flex: 1; min-width: 120px; }
+.chat-clean { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-start; align-items: center; }
 .clean-btn { font-size: 11px; padding: 3px 9px; border: 2px solid transparent; border-radius: 999px; white-space: nowrap; }
+.clean-btn .cs { display: none; }
+.view-btn { font-weight: 800; }
 .clean-btn:hover { border-color: var(--line); }
 .clean-btn.danger { color: #c2452f; }
 .clean-btn.danger:hover { background: #fdeeea; border-color: #f3c8bd; }
@@ -830,8 +833,10 @@ body.is-locked .topbar .topbtns, body.is-locked .topbar .roomchip { opacity: .35
   #view-meeting.map-open .chat-card { height: calc(100dvh - 430px); min-height: 280px; }
   .chat-head { padding: 9px 10px 7px; gap: 6px; }
   .chat-clean { gap: 3px; }
-  .clean-btn { font-size: 10.5px; padding: 2px 7px; }
+  .clean-btn { font-size: 10.5px; padding: 2px 7px; border-width: 1.5px; }
   .clean-btn .cl { display: none; }
+  .clean-btn .cs { display: inline; }
+  .chat-clean { gap: 3px; flex-wrap: wrap; }
   .msg { max-width: 90%; }
   .msg .ava { width: 30px; height: 30px; }
   .msg .text { font-size: 13px; padding: 7px 10px; }

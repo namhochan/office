@@ -2531,7 +2531,7 @@
     const btn = $('#btnRoomLock');
     if (btn) {
       btn.classList.toggle('is-on', lockOn());
-      btn.textContent = lockOn() ? '🔒 방 잠금 켜짐' : '🔓 방 비밀번호';
+      btn.innerHTML = lockOn() ? '🔒 <span class="cl">방 잠금 켜짐</span>' : '🔓 <span class="cl">방 비밀번호</span>';
     }
     const cur = $('#lockCurField');
     if (cur) cur.hidden = !lockOn();
@@ -2649,11 +2649,12 @@
     panel.hidden = !meetMapOpen;
     const vm = $('#view-meeting');
     if (vm) vm.classList.toggle('map-open', !!meetMapOpen);
+    setTimeout(fitChatHeight, 60);
     const btn = $('#btnMeetMap');
     if (btn) {
       btn.classList.toggle('is-on', !!meetMapOpen);
       btn.setAttribute('aria-pressed', meetMapOpen ? 'true' : 'false');
-      btn.innerHTML = meetMapOpen ? '🗺️ <span class="cl">맵 접기</span>' : '🗺️ <span class="cl">맵 보기</span>';
+      btn.innerHTML = meetMapOpen ? '🗺️ <span class="cl">맵 접기</span><span class="cs">맵</span>' : '🗺️ <span class="cl">맵 보기</span><span class="cs">맵</span>';
     }
     if (meetMapOpen && meetingActive) renderChars();
   }
@@ -2664,6 +2665,17 @@
     applyMeetMap();
     if (meetMapOpen) { const log = $('#chatLog'); if (log) log.scrollTop = log.scrollHeight; }
   }
+  /* 좁은 화면: 채팅창이 화면 아래끝까지 차지하도록 높이를 실제 위치로 맞춘다 */
+  function fitChatHeight() {
+    const vm = $('#view-meeting');
+    if (!vm || !vm.classList.contains('is-active')) return;
+    const card = vm.querySelector('.chat-card');
+    if (!card) return;
+    if (bigChat || window.innerWidth > 720) { card.style.height = ''; return; }
+    const top = card.getBoundingClientRect().top + (window.scrollY || 0);
+    const h = Math.max(320, Math.round(window.innerHeight - top - 8));
+    card.style.height = h + 'px';
+  }
   /* ⛶ 카톡 크게 보기 — 상단 헤더·탭·맵·안건 패널을 접고 채팅창을 화면 가득 채운다 */
   function setBigChat(on) {
     bigChat = !!on;
@@ -2672,13 +2684,14 @@
     if (b) {
       b.classList.toggle('is-on', bigChat);
       b.setAttribute('aria-pressed', bigChat ? 'true' : 'false');
-      b.innerHTML = bigChat ? '⛶ <span class="cl">나가기</span>' : '⛶ <span class="cl">카톡 크게 보기</span>';
+      b.innerHTML = bigChat ? '⛶ <span class="cl">나가기</span><span class="cs">나가기</span>' : '⛶ <span class="cl">카톡 크게 보기</span><span class="cs">크게</span>';
       b.title = bigChat ? '작게 보기로 돌아갑니다 (Esc)' : '상단 헤더와 맵을 접고 채팅창을 화면 가득 크게 봅니다';
     }
     if (bigChat) {
       if (!($('#view-meeting') && $('#view-meeting').classList.contains('is-active'))) setView('meeting');
       const log = $('#chatLog'); if (log) log.scrollTop = log.scrollHeight;
     }
+    fitChatHeight();
     syncNotifOffset();
   }
 
@@ -2687,7 +2700,7 @@
     $$('.tab').forEach(function (t) { t.classList.toggle('is-active', t.dataset.view === v); });
     $$('.view').forEach(function (s) { s.classList.toggle('is-active', s.id === 'view-' + v); });
     if (v === 'meeting') { clearUnread(); setTimeout(function () { const log = $('#chatLog'); log.scrollTop = log.scrollHeight; }, 30); }
-    if (v === 'meeting') applyMeetMap(); else if (v === 'office') moveMapHome();
+    if (v === 'meeting') { applyMeetMap(); setTimeout(fitChatHeight, 80); } else if (v === 'office') moveMapHome();
     if (me && v === 'meeting' && me.area !== 'meeting') walkInto('meeting');
     if (me && v === 'work' && me.area !== 'work') walkInto('work');
     if (me && v === 'cafe' && me.area !== 'work') walkInto('work');
@@ -3185,6 +3198,7 @@
     renderChars();
     renderPeople();
     applyMeetMap();
+    window.addEventListener('resize', function () { fitChatHeight(); });
     renderLockUi();
     const lockedNow = lockOn() && !unlocked();
     if (lockedNow) { if ($('#lockPw')) $('#lockPw').focus(); }
