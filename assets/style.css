@@ -624,11 +624,135 @@ body.is-locked .topbar .topbtns, body.is-locked .topbar .roomchip { opacity: .35
 @keyframes notifin { from { opacity: 0; transform: translateY(-8px) } to { opacity: 1; transform: none } }
 @keyframes notifout { to { opacity: 0; transform: translateX(18px) } }
 
+/* ── 회의실 검색 · 작성자 필터 ───────────────── */
+.chat-search {
+  display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+  padding: 8px 12px; border-bottom: 2px dashed var(--line); background: #fffdf8;
+}
+.chat-search .cs-field {
+  flex: 1; min-width: 170px; display: flex; align-items: center; gap: 5px;
+  border: 2px solid var(--line); border-radius: 999px; background: #fff; padding: 1px 10px;
+}
+.chat-search .cs-field:focus-within { border-color: var(--brand-2); }
+.chat-search .cs-ico { font-size: 12px; flex: none; opacity: .8; }
+.chat-search .cs-field input {
+  flex: 1; min-width: 0; border: none; background: transparent; padding: 5px 0;
+  outline: none; font-size: 12.5px; box-shadow: none;
+}
+.chat-search .cs-field input:focus { border: none; background: transparent; }
+.chat-search .cs-field input::-webkit-search-cancel-button { display: none; }
+.chat-search .cs-x { border: none; background: transparent; color: var(--ink-2); font-size: 12px; padding: 0 2px; line-height: 1; }
+.chat-search .cs-x:hover { color: var(--bad); }
+.chat-search select { width: auto; min-width: 108px; max-width: 152px; font-size: 12px; padding: 5px 6px; }
+.chat-search .cs-count {
+  font-size: 11px; font-weight: 700; color: var(--brand); background: var(--brand-soft);
+  border-radius: 999px; padding: 2px 9px; white-space: nowrap;
+}
+.chat-search .cs-count[hidden] { display: none; }
+.chat-log mark { background: #fff0b8; color: inherit; border-radius: 3px; padding: 0 1px; }
+.msg.mine .text mark { background: #ffe082; color: #3a2b00; }
+
+/* ── 작업실 담당자 칩 · 배지 ──────────────── */
+.work-filters { display: flex; gap: 6px; flex-wrap: wrap; margin: -4px 0 12px; }
+.work-filters .wf {
+  border: 2.5px solid var(--line); background: #fffdf8; border-radius: 999px;
+  padding: 3px 11px; font-size: 11.5px; font-weight: 700; color: var(--ink-2);
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.work-filters .wf:hover { border-color: var(--brand-2); color: var(--brand); }
+.work-filters .wf.is-on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.work-filters .wf .wf-n { font-size: 10px; background: rgba(0, 0, 0, .07); border-radius: 999px; padding: 0 5px; }
+.work-filters .wf.is-on .wf-n { background: rgba(255, 255, 255, .28); }
+.work-filters .wf .wf-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--wc, #b9a37a); flex: none; }
+.task .t-meta .assignee-badge {
+  display: inline-flex; align-items: center; gap: 4px; border: 2px solid var(--line);
+  background: #fffdf8; border-radius: 999px; padding: 1px 8px 1px 3px;
+  font-size: 10.5px; font-weight: 700; color: var(--ink-2); line-height: 1.5;
+}
+.task .t-meta .assignee-badge:hover { border-color: var(--brand-2); color: var(--brand); }
+.task .t-meta .assignee-badge .ava { width: 16px; height: 16px; flex: none; }
+.task .t-meta .assignee-badge.none { border-style: dashed; padding: 1px 9px; color: #a89b86; }
+.task .t-meta .assignee-badge.none:hover { color: var(--brand); }
+.task .t-meta .who-by { font-size: 10px; color: #b5a88f; }
+
+/* ── 📝 카페 글 보드 ──────────────────────── */
+.cafe-head {
+  background: var(--card); border: 3px solid var(--line); border-radius: 0 18px 18px 18px;
+  padding: 12px 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  box-shadow: var(--shadow); margin-bottom: 14px;
+}
+.cafe-head .cafe-title { min-width: 0; flex: 1; }
+.cafe-head h2 { font-size: 16px; }
+.cafe-grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 14px; align-items: start; }
+.cafe-form {
+  background: var(--card); border: 3px solid var(--line); border-radius: 16px; padding: 12px;
+  display: grid; gap: 9px; box-shadow: var(--shadow); position: sticky; top: 12px;
+}
+.cafe-form h3 { font-size: 14px; }
+.cafe-form .field { gap: 4px; }
+.cafe-form input, .cafe-form select { width: 100%; }
+.cafe-form-actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 2px; }
+.dup-banner {
+  background: #fff5e6; border: 2.5px dashed #e9b457; border-radius: 12px; padding: 8px 10px;
+  font-size: 11.5px; line-height: 1.55; color: #8a5a10;
+}
+.dup-banner[hidden] { display: none; }
+.dup-banner b { color: #a06400; }
+.dup-banner .dup-hit { display: block; margin-top: 3px; }
+.cafe-list-wrap { min-width: 0; }
+.cafe-list { display: grid; gap: 10px; }
+.cafe-item {
+  background: var(--card); border: 3px solid var(--line); border-radius: 16px; padding: 11px 13px;
+  box-shadow: 0 2px 0 rgba(201, 185, 155, .28); display: grid; gap: 6px;
+}
+.cafe-item.is-done { background: #fbfdf9; }
+.cafe-item.is-dup { border-color: #edd3a6; }
+.cafe-item .ci-top { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 11px; color: var(--ink-2); }
+.cafe-item .ci-status { border-radius: 999px; padding: 1px 9px; font-weight: 800; font-size: 11px; }
+.cafe-item .ci-status.plan { background: #eef2f7; color: #5d6b7d; }
+.cafe-item .ci-status.done { background: #e6f8ec; color: #1c7c4a; }
+.cafe-item .ci-author { display: inline-flex; align-items: center; gap: 4px; font-weight: 800; color: var(--ink); }
+.cafe-item .ci-author .ava { width: 18px; height: 18px; flex: none; }
+.cafe-item .ci-board { background: #f4efe4; border-radius: 999px; padding: 1px 8px; }
+.cafe-item .ci-date { margin-left: auto; font-size: 10.5px; color: #a89b86; white-space: nowrap; }
+.cafe-item .ci-title { font-size: 13.5px; font-weight: 800; line-height: 1.45; word-break: break-word; }
+.cafe-item.is-done .ci-title { color: var(--ink-2); }
+.cafe-item .ci-kws { display: flex; gap: 4px; flex-wrap: wrap; }
+.cafe-item .ci-kw { font-size: 10.5px; background: var(--brand-soft); color: var(--brand); border-radius: 999px; padding: 1px 8px; font-weight: 700; }
+.cafe-item .ci-link {
+  display: inline-block; max-width: 100%; font-size: 11px; font-weight: 700; color: var(--brand);
+  text-decoration: none; background: var(--brand-soft); border-radius: 999px; padding: 1px 9px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom;
+}
+.cafe-item .ci-link:hover { text-decoration: underline; background: #e6ddff; }
+.cafe-item .ci-nolink { font-size: 10.5px; color: #b5a88f; }
+.cafe-item .ci-dup { font-size: 10.5px; font-weight: 700; color: #a06400; }
+.cafe-item .ci-actions { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+.cafe-item .ci-actions button {
+  border: 2px solid var(--line); background: #fffdf8; border-radius: 8px;
+  font-size: 10.5px; padding: 1px 7px; color: var(--ink-2); line-height: 1.5;
+}
+.cafe-item .ci-actions button:hover { border-color: var(--brand-2); color: var(--brand); }
+.cafe-item .ci-actions button.danger:hover { border-color: #e3a08f; color: #c2452f; background: #fdf1ee; }
+.cafe-empty { text-align: center; color: var(--ink-2); font-size: 12.5px; padding: 28px 10px; background: #fbf8f1; border: 2px dashed var(--line); border-radius: 14px; }
+
+/* ── 🛡️ 보안 안내 ─────────────────────────── */
+.sec-note {
+  background: #f4f8ff; border: 2px dashed #bfd3f2; border-radius: 12px; padding: 9px 11px;
+  font-size: 11px; line-height: 1.6; color: #3c5578;
+}
+.sec-note b { display: block; margin-bottom: 4px; color: #2a4368; font-size: 11.5px; }
+.sec-note ul { margin: 0; padding-left: 14px; display: grid; gap: 3px; }
+.sec-note li { list-style: disc; }
+.sec-note code { background: #fff; border: 1px solid #d3e0f5; border-radius: 5px; padding: 0 3px; font-size: 10px; }
+
 /* ── 반응형 ───────────────────────────────── */
 @media (max-width: 1080px) {
   .office-grid, .meeting-grid { grid-template-columns: 1fr; }
   .side-card { order: 2; }
   .chat-card { height: min(66vh, 560px); }
+  .cafe-grid { grid-template-columns: 1fr; }
+  .cafe-form { position: static; }
 }
 @media (max-width: 720px) {
   body { font-size: 14px; }
@@ -658,6 +782,11 @@ body.is-locked .topbar .topbtns, body.is-locked .topbar .roomchip { opacity: .35
   .pick.style-pick .mini { width: 28px; height: 28px; }
   .notif-stack { right: 10px; width: min(320px, calc(100vw - 20px)); }
   .boss-badge { font-size: 11px; padding: 3px 9px; }
+  .chat-search { padding: 7px 9px; }
+  .chat-search select { max-width: 120px; }
+  .cafe-head { border-radius: 16px; }
+  .cafe-form { border-radius: 14px; }
+  .work-filters { margin-bottom: 10px; }
   .rx { font-size: 10px; padding: 1px 6px; }
   .rx .rx-l { font-size: 9.5px; }
   .rx .rx-e { font-size: 11.5px; }

@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261128s">
+<link rel="stylesheet" href="assets/style.css?v=20261128t">
 </head>
 <body>
 
@@ -42,6 +42,7 @@
   <button class="tab is-active" data-view="office" role="tab">🏢 오피스 맵</button>
   <button class="tab" data-view="meeting" role="tab">💬 회의실<span class="tab-badge" id="chatBadge" hidden>0</span></button>
   <button class="tab" data-view="work" role="tab">💻 작업실<span class="tab-badge" id="taskBadge" hidden>0</span></button>
+  <button class="tab" data-view="cafe" role="tab">📝 카페 보드<span class="tab-badge" id="cafeBadge" hidden>0</span></button>
 </nav>
 
 <main>
@@ -207,6 +208,18 @@
                     title="회의실 채팅을 모두 지웁니다 (안건·일감은 그대로)">🗑️ 전체 비우기</button>
           </div>
         </div>
+        <div class="chat-search" id="chatSearchBar">
+          <div class="cs-field">
+            <span class="cs-ico" aria-hidden="true">🔍</span>
+            <input id="chatSearch" type="search" maxlength="60" autocomplete="off"
+                   placeholder="메시지 내용·작성자 검색" aria-label="회의실 메시지 검색">
+            <button class="cs-x" type="button" id="btnChatSearchClear" hidden aria-label="검색 지우기">✕</button>
+          </div>
+          <select id="chatAuthor" aria-label="작성자로 거르기">
+            <option value="">전체 작성자</option>
+          </select>
+          <span class="cs-count" id="chatSearchCount" hidden></span>
+        </div>
         <div class="notice-banner" id="noticeBanner" hidden>
           <span class="nb-ico" aria-hidden="true">📌</span>
           <div class="nb-body">
@@ -257,6 +270,7 @@
         <button class="btn btn-primary" type="submit">일감 등록</button>
       </form>
     </div>
+    <div class="work-filters" id="workFilters" role="group" aria-label="담당자별 일감 보기"></div>
     <div class="board" id="board">
       <div class="column" data-status="todo">
         <h3><span class="pill todo">오늘 할 일</span><span class="col-count" data-count="todo">0</span></h3>
@@ -269,6 +283,65 @@
       <div class="column" data-status="done">
         <h3><span class="pill done">완료</span><span class="col-count" data-count="done">0</span></h3>
         <ul class="task-list" data-list="done"></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ───────────── 📝 카페 보드 ───────────── -->
+  <section class="view" id="view-cafe">
+    <div class="cafe-head">
+      <div class="cafe-title">
+        <h2>📝 카페 글 보드</h2>
+        <p class="hint">글을 올리기 전에 작성자·게시판·핵심 키워드를 남겨 두세요. 제목이나 키워드가 다른 글과 겹치면 바로 ⚠️ 경고가 뜹니다.</p>
+      </div>
+      <div class="seg" id="cafeStatusFilter" role="group" aria-label="카페 글 상태로 거르기">
+        <button class="seg-btn is-on" type="button" data-cstatus="all" aria-pressed="true">전체 <span class="seg-n" id="cafeAllCount">0</span></button>
+        <button class="seg-btn" type="button" data-cstatus="예정" aria-pressed="false">예정 <span class="seg-n" id="cafePlanCount">0</span></button>
+        <button class="seg-btn" type="button" data-cstatus="발행 완료" aria-pressed="false">발행 완료 <span class="seg-n" id="cafeDoneCount">0</span></button>
+      </div>
+    </div>
+    <div class="cafe-grid">
+      <form class="cafe-form" id="cafeForm" autocomplete="off">
+        <h3 id="cafeFormTitle">새 글 등록</h3>
+        <div class="field">
+          <label for="cafeAuthor">작성자</label>
+          <input id="cafeAuthor" type="text" maxlength="16" list="cafeAuthorList" placeholder="예: 세라">
+          <datalist id="cafeAuthorList"></datalist>
+        </div>
+        <div class="field">
+          <label for="cafeStatusPick">상태</label>
+          <select id="cafeStatusPick">
+            <option value="예정">예정</option>
+            <option value="발행 완료">발행 완료</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cafeBoard">게시판</label>
+          <input id="cafeBoard" type="text" maxlength="40" list="cafeBoardList" placeholder="예: 자유게시판 · 이사후기 · 질문">
+          <datalist id="cafeBoardList"></datalist>
+        </div>
+        <div class="field">
+          <label for="cafeTitle">제목</label>
+          <input id="cafeTitle" type="text" maxlength="200" placeholder="예: 광주 원룸이사 11월 후기">
+        </div>
+        <div class="field">
+          <label for="cafeKeywords">핵심 키워드 (쉼표로 구분)</label>
+          <input id="cafeKeywords" type="text" maxlength="200" placeholder="예: 광주이사, 원룸이사, 용달">
+        </div>
+        <div class="field">
+          <label for="cafeUrl">발행 URL (선택)</label>
+          <input id="cafeUrl" type="text" maxlength="300" placeholder="https://cafe.naver.com/…">
+        </div>
+        <div class="dup-banner" id="cafeDupBanner" hidden></div>
+        <div class="cafe-form-actions">
+          <button class="btn btn-ghost" type="button" id="btnCafeCancel" hidden>취소</button>
+          <button class="btn btn-primary" type="submit" id="btnCafeSave">등록</button>
+        </div>
+        <p class="hint small">중복 경고는 이 방에 있는 모든 카페 글의 <b>핵심 키워드</b>와 <b>제목 단어</b>를 비교해 보여 줍니다.
+          겹쳐도 괜찮은 글이면 등록할 때 한 번 더 확인합니다.</p>
+      </form>
+      <div class="cafe-list-wrap">
+        <div class="cafe-list" id="cafeList"></div>
       </div>
     </div>
   </section>
@@ -386,6 +459,10 @@
     </div>
 
     <div class="proto">
+      <h3>📝 카페 글 보드 · 👤 담당자 경로 (원자 쓰기)</h3>
+      <pre>PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/cafeBoardMap/&lt;글ID&gt;.json   # 카페 글 1건
+PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/del/cafeBoard/&lt;글ID&gt;.json  # 지운 카페 글 표시
+# 👤 담당자는 state/tasksMap/&lt;일감ID&gt;.json 의 assignee(이름) 필드에 함께 저장됩니다</pre>
       <h3>브라우저 없이 참여하기 — MQTT</h3>
       <p>아래 토픽을 그대로 쓰면 다른 피클이나 스크립트도 화면 없이 같은 방에 붙을 수 있습니다.
         브로커는 <code>wss://broker.emqx.io:8084/mqtt</code> (HiveMQ <code>wss://broker.hivemq.com:8884/mqtt</code> 폴백).</p>
@@ -461,11 +538,44 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
     </div>
     <p class="hint small">비밀번호는 해시로만 저장되고 방 상태(DB)에 함께 공유됩니다.
       방 코드를 아는 사람은 DB를 직접 볼 수도 있으니, 정말 민감한 내용은 올리지 마세요.</p>
+    <div class="sec-note">
+      <b>🛡️ 다른 피클 감시(check.sh) · API 연동과 함께 쓸 때</b>
+      <ul>
+        <li><b>방 비밀번호는 이 화면의 잠금</b>입니다. Firebase DB의 읽기·쓰기 규칙은 그대로라서
+          <code>check.sh</code> 같은 5분 감시와 REST/API 연동은 비밀번호를 걸어도 계속 동작합니다.</li>
+        <li>반대로 <b>Firebase 콘솔의 보안 규칙을 잠그면</b> 다른 피클의 감시(<code>check.sh</code>)와 API 연동이
+          <b>401로 끊깁니다</b>. 실제 운영 중인 <code>pickle-office-db</code> 규칙은 함부로 바꾸지 마세요.</li>
+        <li>규칙을 꼭 강화해야 한다면 <b>별도 Firebase 프로젝트(테스트 방)</b>에서 먼저 확인하세요.
+          최소 구성: <b>익명 인증(Anonymous Auth)</b> 켜기 → 규칙에 <code>auth != null</code> 요구 →
+          <code>check.sh</code>는 로그인으로 받은 <b>ID 토큰</b>을 <code>?auth=&lt;ID 토큰&gt;</code>로 붙여 읽기.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- ───────────── 👤 담당자 지정 ───────────── -->
+<div class="modal" id="assignModal" hidden>
+  <div class="sheet narrow">
+    <h2>👤 담당자 지정</h2>
+    <p class="sub" id="assignTaskTitle"></p>
+    <div class="field">
+      <label for="assignSelect">담당자</label>
+      <select id="assignSelect"></select>
+    </div>
+    <div class="field">
+      <label for="assignCustom">직접 입력 (비우면 위 선택을 씁니다)</label>
+      <input id="assignCustom" type="text" maxlength="16" placeholder="예: 남이사">
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btnAssignClear" type="button">👤 미지정</button>
+      <button class="btn" id="btnAssignClose" type="button">닫기</button>
+      <button class="btn btn-primary" id="btnAssignSave" type="button">저장</button>
+    </div>
   </div>
 </div>
 
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/avatar.js?v=20261128s"></script>
-<script src="assets/app.js?v=20261128s"></script>
+<script src="assets/avatar.js?v=20261128t"></script>
+<script src="assets/app.js?v=20261128t"></script>
 </body>
 </html>

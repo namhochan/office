@@ -56,6 +56,12 @@
   const RECENT_SHOW = 8;      // 우측 패널에 보여줄 최근 인원
   const SAY_MS = 6000;        // 캐릭터 머리 위에 채팅 요약을 띄우는 시간
   const FRESH_MS = 20000;     // 이 시간 안에 도착한 메시지만 알림
+  /* 📝 카페 글 보드 · 👤 담당자 */
+  const CAFE_STATUS = ['예정', '발행 완료'];
+  const CAFE_AUTHORS = ['세라', '자비스', '두두', '남이사', '키링', '클로드', '코덱스', '제미나이', '그록'];
+  const ASSIGNEES = ['미지정', '남이사', '세라', '자비스', '두두', '키링', '클로드', '코덱스', '제미나이', '그록'];
+  const ASSIGN_CUSTOM = '__custom';
+  const CAFE_KEEP = 400;      // 카페 글 보관 상한
 
   /* ───────────── 유틸 ───────────── */
   const $ = (s, r) => (r || document).querySelector(s);
@@ -186,7 +192,7 @@
     return null;
   })();
 
-  let doc = { v: 1, chat: [], pins: [], tasks: [], roster: [], del: { pins: [], tasks: [], chat: [] }, notice: null, lock: null, ts: 0 };
+  let doc = { v: 1, chat: [], pins: [], tasks: [], cafe: [], roster: [], del: { pins: [], tasks: [], chat: [], cafeBoard: [] }, notice: null, lock: null, ts: 0 };
   const roster = new Map();          // id → presence
   const topicBase = 'pickle-office/v1/' + ROOM;
   const T_STATE = topicBase + '/state';
@@ -234,7 +240,9 @@
         return out;
       }).sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-CHAT_MAX),
       pins: arr(d.pins).sort((a, b) => (a.at || 0) - (b.at || 0)),
-      tasks: arr(d.tasks),
+      tasks: arr(d.tasks).map(normTask),
+      cafe: arr(d.cafe).map(normCafeItem).filter(Boolean)
+        .sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, CAFE_KEEP),
       roster: dedupeNick(arr(d.roster).filter((r) => r && r.id).map(function (r) {
         return {
           id: String(r.id), name: r.name || '피클', style: styleOf(r), consonant: r.consonant || '',
@@ -247,12 +255,51 @@
         .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, ROSTER_MAX),
       del: {
         pins: arr(del.pins).slice(-200), tasks: arr(del.tasks).slice(-200),
+        cafeBoard: arr(del.cafeBoard).filter((x) => x && x.id).map((x) => ({ id: String(x.id), at: x.at || 0 })).slice(-300),
         chat: arr(del.chat).filter((x) => x && x.id).map((x) => ({ id: String(x.id), at: x.at || 0 })).slice(-CHAT_DEL_MAX)
       },
       notice: normNotice(d.notice),
       lock: normLock(d.lock),
       ts: d.ts || 0
     };
+  }
+  /* 일감 한 건 — 👤 담당자는 이름(assignee)으로 저장하고 색·헤어는 이름으로 찾아 그린다 */
+  function normTask(t) {
+    const out = Object.assign({}, t);
+    out.status = ['todo', 'doing', 'done'].indexOf(out.status) >= 0 ? out.status : 'todo';
+    out.title = clipTextKeep(out.title, 120);
+    out.assignee = String(out.assignee || '').trim().slice(0, 16);
+    out.link = String(out.link || '').slice(0, 500);
+    out.updatedAt = out.updatedAt || out.at || Date.now();
+    return out;
+  }
+  /* 📝 카페 글 한 건 — 작성자·상태·게시판·제목·핵심 키워드·발행 URL */
+  function normCafeItem(x) {
+    if (!x || typeof x !== 'object') return null;
+    const id = String(x.id || '');
+    if (!id) return null;
+    return {
+      id: id,
+      author: String(x.author || '').trim().slice(0, 16),
+      status: CAFE_STATUS.indexOf(x.status) >= 0 ? x.status : '예정',
+      board: String(x.board || '').trim().slice(0, 40),
+      title: clipTextKeep(x.title, 200),
+      keywords: normKwList(x.keywords),
+      url: String(x.url || '').trim().slice(0, 500),
+      at: x.at || 0,
+      updatedAt: x.updatedAt || x.at || 0,
+      by: String(x.by || ''),
+      byNick: String(x.byNick || '').slice(0, 16)
+    };
+  }
+  function normKwList(v) {
+    const raw = Array.isArray(v) ? v : String(v == null ? '' : v).split(/[,\n]/);
+    const out = [];
+    raw.forEach(function (s) {
+      const t = String(s || '').trim().replace(/^#+/, '').trim();
+      if (t && out.indexOf(t) < 0) out.push(t.slice(0, 24));
+    });
+    return out.slice(0, 12);
   }
   function normNotice(n) {
     if (!n || typeof n !== 'object' || !n.text) return null;
@@ -280,16 +327,21 @@
     const del = {
       pins: unionBy(l.del.pins, i.del.pins, 'at').slice(-200),
       tasks: unionBy(l.del.tasks, i.del.tasks, 'at').slice(-200),
+      cafeBoard: unionBy(l.del.cafeBoard, i.del.cafeBoard, 'at').slice(-300),
       chat: unionBy(l.del.chat, i.del.chat, 'at').slice(-CHAT_DEL_MAX)
     };
     const pinDel = new Map(del.pins.map((x) => [x.id, x.at || 0]));
     const taskDel = new Map(del.tasks.map((x) => [x.id, x.at || 0]));
+    const cafeDel = new Map(del.cafeBoard.map((x) => [x.id, x.at || 0]));
     const chatDel = new Set(del.chat.map((x) => x.id));
     const pins = unionBy(l.pins, i.pins, 'at')
       .filter((p) => !(pinDel.has(p.id) && pinDel.get(p.id) >= (p.at || 0)))
       .sort((a, b) => (a.at || 0) - (b.at || 0));
     const tasks = unionBy(l.tasks, i.tasks, 'updatedAt')
       .filter((t) => !(taskDel.has(t.id) && taskDel.get(t.id) >= (t.updatedAt || 0)));
+    const cafe = unionBy(l.cafe, i.cafe, 'updatedAt')
+      .filter((c) => !(cafeDel.has(c.id) && cafeDel.get(c.id) >= (c.updatedAt || 0)))
+      .sort((a, b) => (b.at || 0) - (a.at || 0));
     const rosterMerged = dedupeNick(unionBy(l.roster, i.roster, 'lastAt'), 'lastAt')
       .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0)).slice(0, ROSTER_MAX);
     return {
@@ -299,6 +351,7 @@
         .sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-CHAT_MAX),
       pins: pins,
       tasks: tasks,
+      cafe: cafe.slice(0, CAFE_KEEP),
       roster: rosterMerged,
       del: del,
       notice: pickLatest(l.notice, i.notice),
@@ -526,8 +579,9 @@
       chat: unionBy(mapVals(raw.chat), mapVals(raw.chatMap), 'rev'),
       pins: unionBy(mapVals(raw.pins), mapVals(raw.pinsMap), 'at'),
       tasks: unionBy(mapVals(raw.tasks), mapVals(raw.tasksMap), 'updatedAt'),
+      cafe: unionBy(mapVals(raw.cafeBoard), mapVals(raw.cafeBoardMap), 'updatedAt'),
       roster: rosterAll,
-      del: { chat: mapVals(d.chat), pins: mapVals(d.pins), tasks: mapVals(d.tasks) },
+      del: { chat: mapVals(d.chat), pins: mapVals(d.pins), tasks: mapVals(d.tasks), cafeBoard: mapVals(d.cafeBoard) },
       notice: raw.notice, lock: raw.lock, ts: raw.ts || 0
     });
   }
@@ -573,6 +627,7 @@
   }
   function dbPinPut(p) { if (p && p.id) fbPutPath('/state/pinsMap/' + encodeURIComponent(p.id) + '.json', p); }
   function dbTaskPut(t) { if (t && t.id) fbPutPath('/state/tasksMap/' + encodeURIComponent(t.id) + '.json', t); }
+  function dbCafePut(c) { if (c && c.id) fbPutPath('/state/cafeBoardMap/' + encodeURIComponent(c.id) + '.json', c); }
   /* 지운 항목 표시를 한 건씩(또는 PATCH 한 번에) 남긴다 — 다른 화면에서 되살아나지 않게 */
   function dbTombstone(kind, ids, at) {
     if (!ids || !ids.length) return;
@@ -586,7 +641,7 @@
     fbPatchPath('/state/del/' + kind + '.json', patch);
   }
   function dbDelItem(coll, id) {
-    const map = { chat: 'chatMap', pins: 'pinsMap', tasks: 'tasksMap' }[coll];
+    const map = { chat: 'chatMap', pins: 'pinsMap', tasks: 'tasksMap', cafeBoard: 'cafeBoardMap' }[coll];
     if (map && id) fbDelPath('/state/' + map + '/' + encodeURIComponent(id) + '.json');
   }
 
@@ -600,16 +655,18 @@
   function addTombstone(kind, id, at) {
     if (!id || !kind) return;
     const key = String(id);
-    doc.del = doc.del || { pins: [], tasks: [], chat: [] };
+    doc.del = doc.del || { pins: [], tasks: [], chat: [], cafeBoard: [] };
     if (!Array.isArray(doc.del[kind])) doc.del[kind] = [];
     const list = doc.del[kind];
     const i = list.findIndex(function (x) { return x && x.id === key; });
     const rec = { id: key, at: at || Date.now() };
     if (i >= 0) list[i] = rec; else list.push(rec);
-    doc.del[kind] = list.slice(-(kind === 'chat' ? CHAT_DEL_MAX : 200));
+    const keep = kind === 'chat' ? CHAT_DEL_MAX : (kind === 'cafeBoard' ? 300 : 200);
+    doc.del[kind] = list.slice(-keep);
     if (kind === 'chat') doc.chat = doc.chat.filter(function (m) { return m.id !== key; });
     if (kind === 'pins') doc.pins = doc.pins.filter(function (p) { return p.id !== key; });
     if (kind === 'tasks') doc.tasks = doc.tasks.filter(function (t) { return t.id !== key; });
+    if (kind === 'cafeBoard') doc.cafe = doc.cafe.filter(function (c) { return c.id !== key; });
   }
   function upsertColl(coll, item, verKey, sortKey) {
     if (!item || !item.id) return;
@@ -645,16 +702,22 @@
         board = upsertColl('chat', m, 'rev', 'at');
         seenChat.add(String(m.id));
       }
-    } else if (a === 'pinsMap' || a === 'tasksMap') {
-      const coll = a === 'pinsMap' ? 'pins' : 'tasks';
+    } else if (a === 'pinsMap' || a === 'tasksMap' || a === 'cafeBoardMap') {
+      const coll = a === 'pinsMap' ? 'pins' : (a === 'tasksMap' ? 'tasks' : 'cafe');
       if (!b) return;
       if (!data || typeof data !== 'object') {
         const before = doc[coll].length;
         doc[coll] = doc[coll].filter(function (x) { return x.id !== b; });
         board = doc[coll].length !== before;
       } else {
-        const gone = (doc.del && doc.del[coll] ? doc.del[coll] : []).some(function (x) { return x && x.id === b; });
-        if (!gone) board = upsertColl(coll, Object.assign({ id: b }, data), a === 'tasksMap' ? 'updatedAt' : 'at', a === 'pinsMap' ? 'at' : null);
+        const delKey = a === 'cafeBoardMap' ? 'cafeBoard' : coll;
+        const gone = (doc.del && doc.del[delKey] ? doc.del[delKey] : []).some(function (x) { return x && x.id === b; });
+        if (!gone) {
+          const item = a === 'cafeBoardMap'
+            ? normCafeItem(Object.assign({ id: b }, data))
+            : (a === 'tasksMap' ? normTask(Object.assign({ id: b }, data)) : Object.assign({ id: b }, data));
+          if (item) board = upsertColl(coll, item, a === 'pinsMap' ? 'at' : 'updatedAt', a === 'pinsMap' ? 'at' : null);
+        }
       }
     } else if (a === 'rosterMap') {
       if (!b) return;
@@ -672,14 +735,20 @@
         Object.keys(data).forEach(function (id) { addTombstone(b, id, data[id] && data[id].at); });
       }
       board = true;
-    } else if (a === 'chat' || a === 'pins' || a === 'tasks' || a === 'roster') {
+    } else if (a === 'chat' || a === 'pins' || a === 'tasks' || a === 'cafeBoard' || a === 'roster') {
       /* 구버전 피클이 배열 전체를 다시 쓴 경우 — 있는 항목만 합치고 지우지는 않는다 */
+      const coll = a === 'cafeBoard' ? 'cafe' : a;
       if (Array.isArray(data)) {
+        const gone = new Set(((doc.del && doc.del[a]) || []).map(function (x) { return x && x.id; }));
         data.forEach(function (v) {
           if (!v || typeof v !== 'object' || !v.id) return;
           if (a === 'roster') { roster.set(v.id, v); touchRoster(v); people = true; return; }
-          if (a === 'chat' && delIdSet().has(String(v.id))) return;
-          if (upsertColl(a, v, a === 'chat' ? 'rev' : a === 'tasks' ? 'updatedAt' : 'at', a === 'pins' ? 'at' : (a === 'chat' ? 'at' : null))) board = true;
+          if (gone.has(String(v.id))) return;
+          const verKey = coll === 'chat' ? 'rev' : ((coll === 'tasks' || coll === 'cafe') ? 'updatedAt' : 'at');
+          const sortKey = coll === 'pins' ? 'at' : (coll === 'chat' ? 'at' : null);
+          const item = coll === 'cafe' ? normCafeItem(Object.assign({ id: v.id }, v))
+            : (coll === 'tasks' ? normTask(v) : v);
+          if (item && upsertColl(coll, item, verKey, sortKey)) board = true;
         });
       }
     } else if (a === 'notice') {
@@ -709,7 +778,7 @@
       });
       return;
     }
-    if (a === 'chatMap' || a === 'pinsMap' || a === 'tasksMap' || a === 'rosterMap') {
+    if (a === 'chatMap' || a === 'pinsMap' || a === 'tasksMap' || a === 'cafeBoardMap' || a === 'rosterMap') {
       Object.keys(data).forEach(function (id) { applyDbDelta([a, id], data[id] === undefined ? null : data[id]); });
       return;
     }
@@ -777,8 +846,10 @@
     const sig = (d) => JSON.stringify({
       chat: d.chat.map((m) => [m.id, m.at, m.rev || 0]), pins: d.pins.map((m) => [m.id, m.at]),
       dc: d.del.chat.map((m) => [m.id, m.at || 0]),
-      tasks: d.tasks.map((m) => [m.id, m.updatedAt]),
+      tasks: d.tasks.map((m) => [m.id, m.updatedAt, m.assignee || '']),
+      cafe: d.cafe.map((m) => [m.id, m.updatedAt || 0]),
       dp: d.del.pins.map((m) => [m.id, m.at]), dt: d.del.tasks.map((m) => [m.id, m.at]),
+      dcf: (d.del.cafeBoard || []).map((m) => [m.id, m.at]),
       nt: d.notice ? d.notice.at : 0, lk: d.lock ? d.lock.at : 0
     });
     const mergedJSON = sig(merged);
@@ -797,9 +868,9 @@
       if (net.mode !== 'mqtt') return;
       doc.ts = Date.now();
       const payload = {
-        v: 1, chat: doc.chat.slice(-CHAT_MAX), pins: doc.pins, tasks: doc.tasks,
+        v: 1, chat: doc.chat.slice(-CHAT_MAX), pins: doc.pins, tasks: doc.tasks, cafe: doc.cafe,
         roster: doc.roster || [],
-        del: doc.del || { pins: [], tasks: [], chat: [] }, notice: doc.notice || null, lock: doc.lock || null,
+        del: doc.del || { pins: [], tasks: [], chat: [], cafeBoard: [] }, notice: doc.notice || null, lock: doc.lock || null,
         ts: doc.ts, by: me ? me.name : ''
       };
       const j = JSON.stringify(payload);
@@ -1481,7 +1552,7 @@
       (noticed ? '<span class="pin-flag" title="회의실 상단 고정 공지">📌 공지</span>' : '') +
       '<span>' + nowStr(m.at) + '</span></div>' +
       q +
-      '<div class="text">' + esc(m.text) + '</div>' +
+      '<div class="text">' + hl(m.text) + '</div>' +
       '<div class="msg-tools">' +
         '<button class="rx reply-btn" type="button" data-reply="' + esc(m.id) + '" title="이 글에 답글 달기">' +
           '<span class="rx-e">↩️</span><span class="rx-l">토론/답글</span></button>' +
@@ -1583,8 +1654,10 @@
     toast('회의실 대화를 비웠습니다', 3000);
   }
 
-  /* ───────────── 회의실 필터: 전체 / @내 멘션·@모두 ───────────── */
+  /* ───────────── 회의실 필터: 전체 / @내 멘션·@모두 · 🔍 검색 · 작성자 ───────────── */
   let chatFilter = 'all';
+  let chatQuery = '';
+  let chatAuthor = '';
   function mentionsAll(text) { return /@모두/.test(String(text || '')); }
   function isCallToMe(m) {
     if (!m || m.kind === 'sys') return false;
@@ -1605,20 +1678,82 @@
     if (c) { c.hidden = n === 0; c.textContent = String(n); }
   }
 
+  /* 작성자 목록은 대화에 실제로 있는 닉네임만 — 글 많은 사람부터 */
+  function chatAuthors() {
+    const counts = new Map();
+    doc.chat.forEach(function (m) {
+      if (!m || m.kind === 'sys') return;
+      const n = String(m.nick || '피클');
+      counts.set(n, (counts.get(n) || 0) + 1);
+    });
+    return Array.from(counts.entries())
+      .sort(function (a, b) { return b[1] - a[1]; })
+      .map(function (x) { return x[0]; });
+  }
+  function paintAuthorOptions() {
+    const sel = $('#chatAuthor');
+    if (!sel) return;
+    const names = chatAuthors();
+    if (chatAuthor && names.indexOf(chatAuthor) < 0) chatAuthor = '';
+    const html = '<option value="">전체 작성자</option>' + names.map(function (n) {
+      const c = doc.chat.filter(function (m) { return m.kind !== 'sys' && String(m.nick || '피클') === n; }).length;
+      return '<option value="' + esc(n) + '">' + esc(n) + ' · ' + c + '</option>';
+    }).join('');
+    if (sel.innerHTML !== html) sel.innerHTML = html;
+    if (sel.value !== chatAuthor) sel.value = chatAuthor;
+  }
+  function hiQuery() { return String(chatQuery || '').trim(); }
+  /* 검색어를 노란 표시로 감싼다 (이미 escape 한 문자열에 적용) */
+  function hl(s) {
+    const safe = esc(s);
+    const q = hiQuery();
+    if (!q) return safe;
+    try {
+      const re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+      return safe.replace(re, '<mark>$1</mark>');
+    } catch (e) { return safe; }
+  }
+  function msgMatches(m, q, who) {
+    if (who && String(m.nick || '') !== who) return false;
+    if (!q) return true;
+    const hay = (String(m.text || '') + ' ' + String(m.nick || '피클') + ' ' + String((m.reply && m.reply.text) || '')).toLowerCase();
+    return hay.indexOf(q) >= 0;
+  }
+  function filteredChat() {
+    let list = chatFilter === 'mine' ? doc.chat.filter(isCallToMe) : doc.chat.slice();
+    const q = hiQuery().toLowerCase();
+    list = list.filter(function (m) { return msgMatches(m, q, chatAuthor); });
+    return list;
+  }
+  function paintSearchCount(list) {
+    const x = $('#btnChatSearchClear');
+    if (x) x.hidden = !hiQuery();
+    const el = $('#chatSearchCount');
+    if (!el) return;
+    const active = !!hiQuery() || !!chatAuthor || chatFilter === 'mine';
+    el.hidden = !active;
+    el.textContent = (chatFilter === 'mine' ? '@내 멘션 ' : '') + list.length + '건 / 전체 ' + doc.chat.length + '건';
+  }
+
   function renderChat() {
     const log = $('#chatLog');
     if (!log) return;
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
-    paintFilter();
+    paintFilter(); paintAuthorOptions();
+    const list = filteredChat();
+    paintSearchCount(list);
     if (!doc.chat.length) {
       log.innerHTML = '<p class="chat-empty">아직 대화가 없습니다. 인사하고 안건을 올려 보세요 ☕</p>';
-    } else if (chatFilter === 'mine') {
-      const list = doc.chat.filter(isCallToMe);
-      log.innerHTML = list.length
-        ? list.map(chatMsgHTML).join('')
-        : '<p class="chat-empty">나를 부른 글(@' + esc((me && me.name) || '내 닉네임') + ' · @모두)이 아직 없습니다.<br>위 「전체」를 누르면 모든 대화를 볼 수 있습니다.</p>';
+    } else if (!list.length) {
+      const conds = [];
+      if (hiQuery()) conds.push('🔍 "' + esc(hiQuery()) + '"');
+      if (chatAuthor) conds.push('작성자 ' + esc(chatAuthor));
+      if (chatFilter === 'mine') conds.push('@내 멘션·@모두');
+      log.innerHTML = '<p class="chat-empty">' + (conds.length ? conds.join(' · ') + ' 조건에 맞는 글이 없습니다.' : '조건에 맞는 글이 없습니다.') +
+        '<br>검색어·작성자 필터를 지우면 모든 대화를 볼 수 있습니다.</p>';
+      return;
     } else {
-      log.innerHTML = doc.chat.map(chatMsgHTML).join('');
+      log.innerHTML = list.map(chatMsgHTML).join('');
     }
     if (nearBottom) log.scrollTop = log.scrollHeight;
   }
@@ -1627,6 +1762,26 @@
     renderChat();
     const log = $('#chatLog');
     if (log) log.scrollTop = log.scrollHeight;
+  }
+  function setChatQuery(v) {
+    chatQuery = String(v || '').slice(0, 60);
+    const inp = $('#chatSearch');
+    if (inp && inp.value !== chatQuery) inp.value = chatQuery;
+    renderChat();
+    const log = $('#chatLog');
+    if (log) log.scrollTop = 0;
+  }
+  function setChatAuthor(v) {
+    chatAuthor = String(v || '');
+    renderChat();
+    const log = $('#chatLog');
+    if (log) log.scrollTop = 0;
+  }
+  function resetChatFilters() {
+    chatQuery = ''; chatAuthor = ''; chatFilter = 'all';
+    const q = $('#chatSearch'); if (q) q.value = '';
+    const a = $('#chatAuthor'); if (a) a.value = '';
+    renderChat();
   }
 
   function findMsg(id) { return doc.chat.find(function (m) { return m.id === id; }); }
@@ -1657,7 +1812,7 @@
     if (!id) return;
     const sel = '#chatLog .msg[data-msg="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]';
     let el = $(sel);
-    if (!el && chatFilter !== 'all') { setChatFilter('all'); el = $(sel); }
+    if (!el && (chatFilter !== 'all' || hiQuery() || chatAuthor)) { resetChatFilters(); el = $(sel); }
     if (!el) return;
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     el.classList.add('flash');
@@ -1735,6 +1890,55 @@
     toast('📌 공지를 내렸습니다');
   }
 
+  /* ───────────── 👤 담당자 (이름 기준) ───────────── */
+  let workFilter = 'all';      // 'all' | '__none' | 담당자 이름
+  function colorForName(name) {
+    const palette = COLORS.map(function (c) { return c.v; });
+    let h = 0;
+    const s = String(name || '');
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return palette[h % palette.length];
+  }
+  function assigneePerson(name) {
+    const n = String(name || '').trim();
+    if (!n) return null;
+    const pool = liveMembers().concat(doc.roster || []);
+    return pool.find(function (p) { return p && p.name === n; }) || null;
+  }
+  /* 담당자 이름 → 배지 색·헤어. 접속 중·최근 명단에 있으면 그 사람 캐릭터로 그린다 */
+  function assigneeMeta(name) {
+    const n = String(name || '').trim();
+    if (!n || n === '미지정') return { name: '', color: '#7C5CFF', style: DEFAULT_PROFILE.style };
+    const p = assigneePerson(n);
+    return {
+      name: n,
+      color: p ? validColor(p.color) : colorForName(n),
+      style: p ? styleOf(p) : DEFAULT_PROFILE.style
+    };
+  }
+  function taskAssignees() {
+    const out = [];
+    doc.tasks.forEach(function (t) {
+      const n = String(t.assignee || '').trim();
+      if (n && out.indexOf(n) < 0) out.push(n);
+    });
+    return out;
+  }
+  /* 회의실 글에 @멘션이 있으면 담당자 이름을 추론한다 (@세라 → 세라) */
+  function guessAssignee(text) {
+    const s = String(text || '');
+    if (s.indexOf('@') < 0) return '';
+    const pool = ASSIGNEES.filter(function (n) { return n !== '미지정'; })
+      .concat(liveMembers().map(function (p) { return p.name || ''; }))
+      .concat((doc.roster || []).map(function (r) { return r.name || ''; }));
+    let best = '';
+    Array.from(new Set(pool.filter(Boolean))).forEach(function (n) {
+      const re = new RegExp('@\\s*' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      if (re.test(s) && n.length > best.length) best = n;
+    });
+    return best;
+  }
+
   /* ───────────── 💻 말풍선 → 작업실 일감 ───────────── */
   function addTaskRecord(title, extra) {
     const t = Object.assign({
@@ -1750,9 +1954,15 @@
     if (!me) { openOnboard(true); return; }
     if (!m || m.kind === 'sys') return;
     const title = clipTextKeep(String(m.text).replace(/^(\s*@\S+)+\s*/, ''), 120) || '(내용 없음)';
-    addTaskRecord(title, { fromMsg: m.id, fromNick: m.nick || '' });
+    /* 💬 글에 멘션이 있으면 담당자를 자동으로 채운다 */
+    const who = guessAssignee(m.text);
+    const meta = assigneeMeta(who);
+    addTaskRecord(title, {
+      fromMsg: m.id, fromNick: m.nick || '',
+      assignee: who, assigneeColor: meta.color, assigneeStyle: meta.style
+    });
     saveLocal(); renderWork(); publishState(60);
-    toast('💻 작업실 「오늘 할 일」에 추가했습니다 · ' + clipText(title, 26), 3200);
+    toast('💻 작업실 「오늘 할 일」에 추가했습니다' + (who ? ' · 담당자 ' + who + ' (멘션에서 자동 지정)' : '') + ' · ' + clipText(title, 24), 3600);
   }
 
   function renderPins() {
@@ -1776,25 +1986,60 @@
     const host = String(u || '').replace(/^https?:\/\//i, '').split(/[/?#]/)[0].replace(/^www\./i, '');
     return host || '링크';
   }
+  function renderWorkFilters() {
+    const wrap = $('#workFilters');
+    if (!wrap) return;
+    const names = taskAssignees();
+    if (workFilter !== 'all' && workFilter !== '__none' && names.indexOf(workFilter) < 0) workFilter = 'all';
+    const noneN = doc.tasks.filter(function (t) { return !String(t.assignee || '').trim(); }).length;
+    const chips = [
+      { k: 'all', label: '전체', n: doc.tasks.length },
+      { k: '__none', label: '미지정', n: noneN }
+    ];
+    names.forEach(function (n) {
+      chips.push({ k: n, label: n, n: doc.tasks.filter(function (t) { return String(t.assignee || '').trim() === n; }).length });
+    });
+    wrap.innerHTML = chips.map(function (c) {
+      const on = workFilter === c.k;
+      const dot = (c.k !== 'all' && c.k !== '__none')
+        ? '<span class="wf-dot" style="--wc:' + esc(assigneeMeta(c.k).color) + '"></span>'
+        : '';
+      return '<button class="wf' + (on ? ' is-on' : '') + '" type="button" data-wf="' + esc(c.k) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        dot + esc(c.label) + '<span class="wf-n">' + c.n + '</span></button>';
+    }).join('');
+  }
+  function taskVisible(t) {
+    const who = String(t.assignee || '').trim();
+    if (workFilter === 'all') return true;
+    if (workFilter === '__none') return !who;
+    return who === workFilter;
+  }
   function renderWork() {
     const cols = { todo: [], doing: [], done: [] };
-    doc.tasks.forEach(function (t) { (cols[t.status] || cols.todo).push(t); });
+    doc.tasks.forEach(function (t) { if (taskVisible(t)) (cols[t.status] || cols.todo).push(t); });
+    const todoAll = doc.tasks.filter(function (t) { return (t.status || 'todo') === 'todo'; }).length;
     const tb = $('#taskBadge');
-    if (tb) { tb.hidden = cols.todo.length === 0; tb.textContent = String(cols.todo.length); }
+    if (tb) { tb.hidden = todoAll === 0; tb.textContent = String(todoAll); }
+    renderWorkFilters();
     Object.keys(cols).forEach(function (k) {
       const ul = $('.task-list[data-list="' + k + '"]');
       if (!ul) return;
       $('.col-count[data-count="' + k + '"]').textContent = String(cols[k].length);
       ul.innerHTML = cols[k].map(function (t) {
-        const who = t.assignee ? t.assignee : '담당 미정';
-        const av = t.assigneeColor ? avatarSVG({ style: t.assigneeStyle, color: t.assigneeColor, exp: 'smile' }, 18) : '';
+        const meta = assigneeMeta(t.assignee);
+        const hasWho = !!String(t.assignee || '').trim();
+        const badge = hasWho
+          ? '<button class="assignee-badge" type="button" data-assign="' + esc(t.id) + '" title="담당자 바꾸기">' +
+              '<span class="ava">' + avatarSVG({ style: meta.style, color: meta.color, exp: 'smile' }, 18) + '</span>' +
+              '<span>' + crownHTML(t.assignee) + esc(t.assignee) + '</span></button>'
+          : '<button class="assignee-badge none" type="button" data-assign="' + esc(t.id) + '" title="담당자 지정">👤 담당자 미정</button>';
         const link = t.link
           ? '<a class="t-link" href="' + esc(t.link) + '" target="_blank" rel="noopener noreferrer" draggable="false" title="' + esc(t.link) + '">🔗 ' + esc(linkHost(t.link)) + '</a>'
           : '<span class="t-nolink">🔗 결과 링크 없음</span>';
         return '<li class="task ' + (k === 'done' ? 'done' : '') + '" draggable="true" data-task="' + esc(t.id) + '">' +
           '<div class="t-title">' + esc(t.title) + '</div>' +
           '<div class="t-linkrow">' + link + '</div>' +
-          '<div class="t-meta">' + av + '<span>' + crownHTML(t.assignee) + esc(who) + '</span>' +
+          '<div class="t-meta">' + badge +
           '<span class="t-actions">' +
           (k !== 'todo' ? '<button data-move="todo" data-id="' + esc(t.id) + '">◀ 할 일</button>' : '') +
           (k !== 'doing' ? '<button data-move="doing" data-id="' + esc(t.id) + '">' + (k === 'done' ? '↺ 진행' : '▶ 진행') + '</button>' : '') +
@@ -1805,18 +2050,290 @@
       }).join('');
     });
   }
-  function renderAll() { renderChat(); renderPins(); renderWork(); renderNotice(); }
+  function renderAll() { renderChat(); renderPins(); renderWork(); renderCafe(); renderNotice(); }
+
+  /* ───────────── 📝 카페 글 보드 (중복 방지) ───────────── */
+  let cafeEditing = null;
+  let cafeStatusView = 'all';
+
+  function cafeDateStr(t) {
+    const d = new Date(t || Date.now());
+    const n = new Date();
+    if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) return '오늘';
+    return (d.getMonth() + 1) + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function cafeKwNorm(s) {
+    return String(s || '').toLowerCase().replace(/[\s,·•#\-_/()\[\]{}"'“”]+/g, '');
+  }
+  function cafeWords(title) {
+    return String(title || '').toLowerCase().split(/[^\p{L}\p{N}]+/u)
+      .filter(function (w) { return w.length >= 2; });
+  }
+  function cafeSig(item) {
+    return {
+      kws: normKwList(item && item.keywords).map(cafeKwNorm).filter(function (k) { return k.length >= 2; }),
+      words: cafeWords(item && item.title)
+    };
+  }
+  /* 두 글의 핵심 키워드·제목 단어가 겹치면 겹친 말을 돌려준다 */
+  function cafeOverlap(a, b) {
+    const out = [];
+    a.kws.forEach(function (k) {
+      if (b.kws.some(function (x) { return x === k || x.indexOf(k) >= 0 || k.indexOf(x) >= 0; })) { out.push(k); return; }
+      if (b.words.some(function (w) { return w.indexOf(k) >= 0 || k.indexOf(w) >= 0; })) out.push(k);
+    });
+    a.words.forEach(function (w) {
+      if (a.kws.indexOf(w) >= 0) return;
+      if (b.words.indexOf(w) >= 0 || b.kws.some(function (k) { return k.indexOf(w) >= 0; })) out.push(w);
+    });
+    return Array.from(new Set(out));
+  }
+  function cafeDupes(draft, ignoreId) {
+    const a = cafeSig(draft);
+    const hits = [];
+    if (!a.kws.length && !a.words.length) return hits;
+    (doc.cafe || []).forEach(function (it) {
+      if (!it || it.id === ignoreId) return;
+      const words = cafeOverlap(a, cafeSig(it));
+      if (words.length) hits.push({ item: it, words: words });
+    });
+    hits.sort(function (x, y) { return y.words.length - x.words.length; });
+    return hits;
+  }
+  function readCafeForm() {
+    const val = function (sel) { const el = $(sel); return el ? String(el.value || '').trim() : ''; };
+    const st = val('#cafeStatusPick');
+    return {
+      author: val('#cafeAuthor').slice(0, 16),
+      status: CAFE_STATUS.indexOf(st) >= 0 ? st : '예정',
+      board: val('#cafeBoard').slice(0, 40),
+      title: val('#cafeTitle').slice(0, 200),
+      keywords: normKwList(val('#cafeKeywords')),
+      url: normaliseUrl(val('#cafeUrl'))
+    };
+  }
+  function paintCafeDup() {
+    const box = $('#cafeDupBanner');
+    if (!box) return;
+    const hits = cafeDupes(readCafeForm(), cafeEditing);
+    if (!hits.length) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    box.innerHTML = '<b>⚠️ 중복 의심: ' + hits.length + '건</b>' +
+      hits.slice(0, 3).map(function (h) {
+        return '<span class="dup-hit">· 「' + esc(clipText(h.item.title, 34)) + '」 (' + esc(h.item.author || '작성자 미상') +
+          ' · ' + esc(cafeDateStr(h.item.at)) + ') — <b>' + esc(h.words.slice(0, 3).join(', ')) + '</b> 겹침</span>';
+      }).join('') +
+      (hits.length > 3 ? '<span class="dup-hit">· 외 ' + (hits.length - 3) + '건 더</span>' : '');
+  }
+  function cafeItemHTML(it) {
+    const hits = cafeDupes(it, it.id);
+    const author = it.author || '작성자 미상';
+    const meta = assigneeMeta(author);
+    const done = it.status === '발행 완료';
+    return '<div class="cafe-item' + (done ? ' is-done' : '') + (hits.length ? ' is-dup' : '') + '" data-cafe="' + esc(it.id) + '">' +
+      '<div class="ci-top">' +
+        '<span class="ci-status ' + (done ? 'done' : 'plan') + '">' + esc(it.status) + '</span>' +
+        '<span class="ci-author"><span class="ava">' + avatarSVG({ style: meta.style, color: meta.color, exp: 'smile' }, 18) + '</span>' + esc(author) + '</span>' +
+        (it.board ? '<span class="ci-board">' + esc(it.board) + '</span>' : '') +
+        '<span class="ci-date">' + esc(cafeDateStr(it.at)) + ' ' + esc(nowStr(it.at)) + '</span>' +
+      '</div>' +
+      '<div class="ci-title">' + esc(it.title) + '</div>' +
+      ((it.keywords && it.keywords.length)
+        ? '<div class="ci-kws">' + it.keywords.map(function (k) { return '<span class="ci-kw">#' + esc(k) + '</span>'; }).join('') + '</div>'
+        : '') +
+      (hits.length
+        ? '<div class="ci-dup">⚠️ 중복 의심: 「' + esc(clipText(hits[0].item.title, 28)) + '」 ' + esc(hits[0].words.slice(0, 3).join(', ')) + ' 겹침</div>'
+        : '') +
+      (it.url
+        ? '<div><a class="ci-link" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">🔗 ' + esc(linkHost(it.url)) + '</a></div>'
+        : '<div><span class="ci-nolink">발행 URL 없음</span></div>') +
+      '<div class="ci-actions">' +
+        '<button type="button" data-cedit="' + esc(it.id) + '">✏️ 수정</button>' +
+        '<button type="button" data-ctoggle="' + esc(it.id) + '">' + (done ? '↺ 예정으로' : '✔ 발행 완료') + '</button>' +
+        '<button type="button" class="danger" data-cdel="' + esc(it.id) + '">🗑️ 삭제</button>' +
+      '</div></div>';
+  }
+  function renderCafe() {
+    const listEl = $('#cafeList');
+    if (!listEl) return;
+    const items = (doc.cafe || []).slice().sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+    const planN = items.filter(function (x) { return x.status === '예정'; }).length;
+    const doneN = items.length - planN;
+    const put = function (sel, v) { const el = $(sel); if (el) el.textContent = String(v); };
+    put('#cafeAllCount', items.length); put('#cafePlanCount', planN); put('#cafeDoneCount', doneN);
+    const badge = $('#cafeBadge');
+    if (badge) { badge.hidden = planN === 0; badge.textContent = String(planN); }
+    $$('#cafeStatusFilter .seg-btn').forEach(function (b) {
+      const on = b.dataset.cstatus === cafeStatusView;
+      b.classList.toggle('is-on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const dlA = $('#cafeAuthorList');
+    if (dlA) {
+      dlA.innerHTML = Array.from(new Set(CAFE_AUTHORS.concat(items.map(function (i) { return i.author; })).filter(Boolean)))
+        .map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('');
+    }
+    const dlB = $('#cafeBoardList');
+    if (dlB) {
+      dlB.innerHTML = Array.from(new Set(items.map(function (i) { return i.board; }).filter(Boolean)))
+        .map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join('');
+    }
+    if (!items.length) {
+      listEl.innerHTML = '<p class="cafe-empty">아직 등록된 카페 글이 없습니다.<br>왼쪽에서 첫 글을 등록해 보세요 — 같은 키워드로 또 쓰는 일을 막아 줍니다.</p>';
+      return;
+    }
+    const view = items.filter(function (x) { return cafeStatusView === 'all' || x.status === cafeStatusView; });
+    listEl.innerHTML = view.length
+      ? view.map(cafeItemHTML).join('')
+      : '<p class="cafe-empty">「' + esc(cafeStatusView) + '」 상태의 글이 없습니다.<br>위 「전체」를 누르면 모든 글을 볼 수 있습니다.</p>';
+  }
+  function resetCafeForm() {
+    cafeEditing = null;
+    const set = function (sel, v) { const el = $(sel); if (el) el.value = v; };
+    set('#cafeAuthor', me ? me.name : '');
+    set('#cafeStatusPick', '예정');
+    set('#cafeBoard', '');
+    set('#cafeTitle', '');
+    set('#cafeKeywords', '');
+    set('#cafeUrl', '');
+    const title = $('#cafeFormTitle'); if (title) title.textContent = '새 글 등록';
+    const btn = $('#btnCafeSave'); if (btn) btn.textContent = '등록';
+    const cancel = $('#btnCafeCancel'); if (cancel) cancel.hidden = true;
+    const box = $('#cafeDupBanner'); if (box) { box.hidden = true; box.innerHTML = ''; }
+  }
+  function saveCafe(ev) {
+    if (ev) ev.preventDefault();
+    if (!me) { openOnboard(true); return; }
+    const rawUrlEl = $('#cafeUrl');
+    const rawUrl = rawUrlEl ? String(rawUrlEl.value || '').trim() : '';
+    const f = readCafeForm();
+    if (!f.title) { toast('제목을 넣어 주세요'); const t = $('#cafeTitle'); if (t) t.focus(); return; }
+    if (rawUrl && !f.url) { toast('발행 URL은 http:// 또는 https:// 주소로 넣어 주세요'); return; }
+    if (!f.author) f.author = me.name;
+    const hits = cafeDupes(f, cafeEditing);
+    if (hits.length) {
+      const names = hits.slice(0, 3).map(function (h) {
+        return '「' + clipText(h.item.title, 22) + '」(' + h.words.slice(0, 2).join(', ') + ')';
+      }).join(', ');
+      if (!window.confirm('⚠️ 중복 의심 ' + hits.length + '건: ' + names + (hits.length > 3 ? ' 외' : '') +
+        '\n그래도 ' + (cafeEditing ? '저장' : '등록') + '할까요?')) return;
+    }
+    const now = Date.now();
+    if (cafeEditing) {
+      const old = doc.cafe.find(function (x) { return x.id === cafeEditing; });
+      if (!old) { toast('수정할 글을 찾지 못했습니다'); resetCafeForm(); return; }
+      const next = Object.assign({}, old, f, { updatedAt: now });
+      if (!next.at) next.at = now;
+      upsertColl('cafe', next, 'updatedAt', null);
+      dbCafePut(next);
+      toast('📝 카페 글을 수정했습니다' + (hits.length ? ' · 중복 의심 ' + hits.length + '건' : ''), 3000);
+    } else {
+      const item = Object.assign({ id: rid('cf'), at: now, updatedAt: now, by: clientId, byNick: me.name }, f);
+      upsertColl('cafe', item, 'updatedAt', null);
+      dbCafePut(item);
+      toast('📝 카페 글을 등록했습니다' + (hits.length ? ' · 중복 의심 ' + hits.length + '건' : ''), 3000);
+    }
+    saveLocal(); resetCafeForm(); renderCafe(); publishState(60);
+  }
+  function editCafe(id) {
+    const it = (doc.cafe || []).find(function (x) { return x.id === id; });
+    if (!it) return;
+    cafeEditing = id;
+    const set = function (sel, v) { const el = $(sel); if (el) el.value = v; };
+    set('#cafeAuthor', it.author || '');
+    set('#cafeStatusPick', it.status);
+    set('#cafeBoard', it.board || '');
+    set('#cafeTitle', it.title || '');
+    set('#cafeKeywords', (it.keywords || []).join(', '));
+    set('#cafeUrl', it.url || '');
+    const title = $('#cafeFormTitle'); if (title) title.textContent = '글 수정';
+    const btn = $('#btnCafeSave'); if (btn) btn.textContent = '저장';
+    const cancel = $('#btnCafeCancel'); if (cancel) cancel.hidden = false;
+    paintCafeDup();
+    const form = $('#cafeForm');
+    if (form && form.scrollIntoView) form.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+  function toggleCafeStatus(id) {
+    if (!me) { openOnboard(true); return; }
+    const it = (doc.cafe || []).find(function (x) { return x.id === id; });
+    if (!it) return;
+    it.status = it.status === '발행 완료' ? '예정' : '발행 완료';
+    it.updatedAt = Date.now();
+    saveLocal(); renderCafe(); dbCafePut(it); publishState(60);
+    toast(it.status === '발행 완료'
+      ? ('✔ 발행 완료로 표시했습니다' + (it.url ? '' : ' · 발행 URL을 넣어 두면 나중에 찾기 쉽습니다'))
+      : '↺ 예정으로 되돌렸습니다', 3000);
+  }
+  function deleteCafe(id) {
+    if (!me) { openOnboard(true); return; }
+    const it = (doc.cafe || []).find(function (x) { return x.id === id; });
+    if (!it) return;
+    if (!window.confirm('「' + clipText(it.title, 30) + '」 글을 보드에서 지울까요?\n지운 글은 다른 피클 화면에서도 사라집니다.')) return;
+    const t = Date.now();
+    doc.cafe = doc.cafe.filter(function (x) { return x.id !== id; });
+    addTombstone('cafeBoard', id, t);
+    if (cafeEditing === id) resetCafeForm();
+    saveLocal(); renderCafe();
+    dbTombstone('cafeBoard', [id], t); dbDelItem('cafeBoard', id);
+    publishState(60);
+    toast('카페 글을 지웠습니다');
+  }
+
+  /* ───────────── 👤 담당자 지정 모달 ───────────── */
+  let assignTaskId = null;
+  function openAssignModal(id) {
+    if (!me) { openOnboard(true); return; }
+    const t = doc.tasks.find(function (x) { return x.id === id; });
+    if (!t) return;
+    assignTaskId = id;
+    const titleEl = $('#assignTaskTitle');
+    if (titleEl) titleEl.textContent = clipText(t.title, 60);
+    const sel = $('#assignSelect');
+    if (sel) {
+      const extra = taskAssignees().filter(function (n) { return ASSIGNEES.indexOf(n) < 0; });
+      sel.innerHTML = ASSIGNEES.concat(extra).map(function (n) {
+        return '<option value="' + esc(n === '미지정' ? '' : n) + '">' + (n === '미지정' ? '미지정 (담당자 없음)' : esc(n)) + '</option>';
+      }).join('');
+      sel.value = String(t.assignee || '');
+    }
+    const c = $('#assignCustom'); if (c) c.value = '';
+    const m = $('#assignModal'); if (m) m.hidden = false;
+  }
+  function applyAssign(name) {
+    const t = doc.tasks.find(function (x) { return x.id === assignTaskId; });
+    if (!t) return;
+    const who = String(name || '').trim().slice(0, 16);
+    const meta = assigneeMeta(who);
+    t.assignee = who;
+    t.assigneeColor = meta.color;
+    t.assigneeStyle = meta.style;
+    t.assigneeId = '';
+    t.updatedAt = Date.now();
+    saveLocal(); renderWork(); dbTaskPut(t); publishState(60);
+    const m = $('#assignModal'); if (m) m.hidden = true;
+    toast(who ? ('👤 담당자를 ' + who + '(으)로 지정했습니다') : '👤 담당자를 미지정으로 바꿨습니다');
+  }
+  function saveAssign() {
+    const c = $('#assignCustom');
+    const custom = c ? String(c.value || '').trim() : '';
+    if (custom) { applyAssign(custom); return; }
+    const sel = $('#assignSelect');
+    applyAssign(sel ? sel.value : '');
+  }
 
   /* ───────────── 작업자 드롭다운 ───────────── */
   function renderAssigneeOptions() {
     const sel = $('#taskAssignee');
     if (!sel) return;
     const keep = sel.value;
-    const list = liveMembers();
-    sel.innerHTML = '<option value="">담당: 미정</option>' + list.map(function (p) {
-      return '<option value="' + esc(p.id) + '">' + esc(p.name || '피클') + (p.id === clientId ? ' (나)' : '') + '</option>';
-    }).join('');
-    if (keep) sel.value = keep;
+    const extra = taskAssignees()
+      .concat(liveMembers().map(function (p) { return p.name || ''; }))
+      .filter(function (n) { return n && ASSIGNEES.indexOf(n) < 0; });
+    const all = ASSIGNEES.concat(Array.from(new Set(extra)));
+    sel.innerHTML = all.map(function (n) {
+      return '<option value="' + esc(n) + '">' + (n === '미지정' ? '담당: 미지정' : esc(n)) + '</option>';
+    }).join('') + '<option value="' + ASSIGN_CUSTOM + '">＋ 직접 입력…</option>';
+    if (keep && keep !== ASSIGN_CUSTOM && all.indexOf(keep) >= 0) sel.value = keep;
   }
 
   /* ───────────── 프로필 / 온보딩 ───────────── */
@@ -1870,6 +2387,8 @@
     publishPresence(true);
     renderChars(); renderPeople();
     $('#statusInput').value = me.status || '';
+    const cafeAuthorEl = $('#cafeAuthor');
+    if (cafeAuthorEl && !cafeAuthorEl.value) cafeAuthorEl.value = me.name;
     if (first) {
       const sys = { id: rid('m'), kind: 'sys', text: (me.name + ' 님이 비서실에 들어왔습니다'), at: Date.now(), rev: Date.now() };
       doc.chat.push(sys);
@@ -2104,7 +2623,9 @@
     if (v === 'meeting') { clearUnread(); setTimeout(function () { const log = $('#chatLog'); log.scrollTop = log.scrollHeight; }, 30); }
     if (me && v === 'meeting' && me.area !== 'meeting') walkInto('meeting');
     if (me && v === 'work' && me.area !== 'work') walkInto('work');
+    if (me && v === 'cafe' && me.area !== 'work') walkInto('work');
     if (v === 'office') renderChars();
+    if (v === 'cafe') renderCafe();
   }
   function walkInto(area) {
     const base = { meeting: { x: 22, y: 26 }, work: { x: 68, y: 26 }, lounge: { x: 50, y: 74 } }[area];
@@ -2187,6 +2708,48 @@
       if (!b) return;
       setChatFilter(b.dataset.filter);
     });
+
+    /* 🔍 회의실 키워드 검색 · 작성자 필터 */
+    const cs = $('#chatSearch');
+    if (cs) cs.addEventListener('input', function () { setChatQuery(cs.value); });
+    const csx = $('#btnChatSearchClear');
+    if (csx) csx.addEventListener('click', function () { setChatQuery(''); if (cs) cs.focus(); });
+    const ca = $('#chatAuthor');
+    if (ca) ca.addEventListener('change', function () { setChatAuthor(ca.value); });
+
+    /* 📝 카페 글 보드 */
+    const cafeForm = $('#cafeForm');
+    if (cafeForm) cafeForm.addEventListener('submit', saveCafe);
+    const cafeCancel = $('#btnCafeCancel');
+    if (cafeCancel) cafeCancel.addEventListener('click', function () { resetCafeForm(); toast('수정을 취소했습니다'); });
+    ['#cafeTitle', '#cafeKeywords', '#cafeBoard', '#cafeAuthor'].forEach(function (sel) {
+      const el = $(sel);
+      if (el) el.addEventListener('input', paintCafeDup);
+    });
+    const csf = $('#cafeStatusFilter');
+    if (csf) csf.addEventListener('click', function (e) {
+      const b = e.target.closest('[data-cstatus]');
+      if (!b) return;
+      cafeStatusView = b.dataset.cstatus || 'all';
+      renderCafe();
+    });
+    const cl = $('#cafeList');
+    if (cl) cl.addEventListener('click', function (e) {
+      const ed = e.target.closest('[data-cedit]');
+      if (ed) { editCafe(ed.dataset.cedit); return; }
+      const tg = e.target.closest('[data-ctoggle]');
+      if (tg) { toggleCafeStatus(tg.dataset.ctoggle); return; }
+      const cdl = e.target.closest('[data-cdel]');
+      if (cdl) { deleteCafe(cdl.dataset.cdel); return; }
+    });
+
+    /* 👤 담당자 지정 모달 */
+    const asClose = $('#btnAssignClose');
+    if (asClose) asClose.addEventListener('click', function () { $('#assignModal').hidden = true; });
+    const asSave = $('#btnAssignSave');
+    if (asSave) asSave.addEventListener('click', saveAssign);
+    const asClear = $('#btnAssignClear');
+    if (asClear) asClear.addEventListener('click', function () { applyAssign(''); });
 
     /* 📌 공지 배너 해제 · 🔒 방 비밀번호 */
     const nu = $('#btnNoticeUnpin');
@@ -2301,22 +2864,52 @@
       const linkRaw = ($('#taskLink') ? $('#taskLink').value : '').trim();
       const link = normaliseUrl(linkRaw);
       if (linkRaw && !link) { toast('결과 링크는 http:// 또는 https:// 주소로 넣어 주세요'); return; }
-      const assId = $('#taskAssignee').value;
-      const ass = assId ? liveMembers().find(function (p) { return p.id === assId; }) : null;
+      const picked = $('#taskAssignee') ? $('#taskAssignee').value : '';
+      const who = picked === ASSIGN_CUSTOM ? '' : (picked === '미지정' ? '' : picked);
+      if (picked === ASSIGN_CUSTOM) { toast('담당자를 직접 입력하려면 목록에서 「＋ 직접 입력…」을 다시 골라 주세요'); return; }
+      const meta = assigneeMeta(who);
       const task = addTaskRecord(v, {
         link: link || '',
-        assignee: ass ? ass.name : '', assigneeId: ass ? ass.id : '',
-        assigneeColor: ass ? ass.color : '', assigneeStyle: ass ? styleOf(ass) : '', assigneeConsonant: ass ? (ass.consonant || '') : ''
+        assignee: who, assigneeId: '',
+        assigneeColor: meta.color, assigneeStyle: meta.style, assigneeConsonant: ''
       });
       $('#taskInput').value = '';
       if ($('#taskLink')) $('#taskLink').value = '';
+      if ($('#taskAssignee')) $('#taskAssignee').value = '미지정';
       saveLocal(); renderWork(); publishState(60);
-      toast(link ? '일감을 등록하고 결과 링크도 붙였습니다' : '일감을 등록했습니다');
+      toast((link ? '일감을 등록하고 결과 링크도 붙였습니다' : '일감을 등록했습니다') + (who ? ' · 담당자 ' + who : ''));
+    });
+    /* 담당자 목록에서 「＋ 직접 입력…」을 고르면 이름을 물어본다 */
+    const assSel = $('#taskAssignee');
+    if (assSel) assSel.addEventListener('change', function () {
+      if (assSel.value !== ASSIGN_CUSTOM) return;
+      const n = window.prompt('담당자 이름을 입력하세요 (예: 남이사)', '');
+      const name = String(n || '').trim().slice(0, 16);
+      if (name) {
+        if (!Array.from(assSel.options).some(function (o) { return o.value === name; })) {
+          const opt = document.createElement('option');
+          opt.value = name; opt.textContent = name;
+          assSel.insertBefore(opt, assSel.querySelector('option[value="' + ASSIGN_CUSTOM + '"]'));
+        }
+        assSel.value = name;
+      } else {
+        assSel.value = '미지정';
+      }
+    });
+    /* 담당자별 보기 칩 */
+    const wfWrap = $('#workFilters');
+    if (wfWrap) wfWrap.addEventListener('click', function (e) {
+      const b = e.target.closest('[data-wf]');
+      if (!b) return;
+      workFilter = b.dataset.wf || 'all';
+      renderWork();
     });
     $('#board').addEventListener('click', function (e) {
       const mv = e.target.closest('[data-move]');
       const dl = e.target.closest('[data-del]');
       const lk = e.target.closest('[data-link]');
+      const as = e.target.closest('[data-assign]');
+      if (as) { openAssignModal(as.dataset.assign); return; }
       if (lk) {
         const task = doc.tasks.find(function (x) { return x.id === lk.dataset.link; });
         if (!task) return;
@@ -2428,6 +3021,7 @@
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
         $('#dbModal').hidden = true; $('#aiModal').hidden = true;
+        const am = $('#assignModal'); if (am) am.hidden = true;
         if (me) $('#onboard').hidden = true;
         if (replyTo) clearReply();
       }
@@ -2507,6 +3101,7 @@
     syncNotifOffset();
     bind();
     initMapClicks();
+    resetCafeForm();
     renderAll();
     renderChars();
     renderPeople();
