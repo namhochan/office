@@ -466,6 +466,37 @@
     });
     return out;
   }
+  /* ───────────── 🔀 부분 갱신(path) 을 객체에 반영 ─────────────
+     Firebase 스트림은 '/state/meetingRules/events' 처럼 잘린 경로로도 값을 보낸다.
+     그때 통째로 새로 만들면 나머지 설정이 초기값으로 되돌아가므로, 들어온 경로만 덮어쓴다. */
+  function mergeObj(base, data) {
+    const out = JSON.parse(JSON.stringify(base || {}));
+    if (data && typeof data === 'object') {
+      Object.keys(data).forEach(function (k) {
+        const v = data[k];
+        if (v && typeof v === 'object' && !Array.isArray(v) && out[k] && typeof out[k] === 'object' && !Array.isArray(out[k])) {
+          out[k] = mergeObj(out[k], v);
+        } else out[k] = v;
+      });
+    }
+    return out;
+  }
+  function deepSetCopy(base, seg, data) {
+    const out = JSON.parse(JSON.stringify(base || {}));
+    let node = out;
+    for (let i = 0; i < seg.length - 1; i++) {
+      const k = seg[i];
+      if (!node[k] || typeof node[k] !== 'object' || Array.isArray(node[k])) node[k] = {};
+      node = node[k];
+    }
+    const last = seg[seg.length - 1];
+    if (last) node[last] = (data === undefined) ? null : data;
+    return out;
+  }
+  function pathMerge(base, seg, data) {
+    return seg.length ? deepSetCopy(base, seg, data) : mergeObj(base, data);
+  }
+
   function unionBy(a, b, verKey) {
     const m = new Map();
     a.forEach((x) => m.set(x.id, x));
@@ -949,14 +980,17 @@
         board = true;
       }
     } else if (a === 'settings') {
-      if (b !== 'reviewers' || !data || typeof data !== 'object') return;
-      doc.reviewers = normReviewers(data);
+      if (b !== 'reviewers') return;
+      if (seg.length <= 2) doc.reviewers = normReviewers(data);
+      else doc.reviewers = normReviewers(deepSetCopy(doc.reviewers, seg.slice(2), data));
       board = true;
     } else if (a === 'debate') {
-      doc.debate = normDebate(data);
+      if (!data || typeof data !== 'object') { doc.debate = normDebate(data); }
+      else doc.debate = normDebate(pathMerge(doc.debate, seg.slice(1), data));
       board = true;
     } else if (a === 'meetingRules') {
-      doc.rules = normRules(data);
+      if (!data || typeof data !== 'object') { doc.rules = normRules(data); }
+      else doc.rules = normRules(pathMerge(doc.rules, seg.slice(1), data));
       board = true;
     } else if (a === 'lock') {
       doc.lock = normLock(data);
