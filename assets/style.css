@@ -1133,3 +1133,4 @@ body.is-locked .topbar .topbtns, body.is-locked .topbar .roomchip { opacity: .35
   border: 2px solid var(--line); background: #fff; border-radius: 999px;
   padding: 3px 9px; font-size: 11.5px; font-weight: 700; color: var(--ink-2);
 }
+.debate-bar[hidden], .draft-note[hidden] { display: none; }
