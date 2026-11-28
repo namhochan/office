@@ -1058,3 +1058,78 @@ body.is-locked .topbar .topbtns, body.is-locked .topbar .roomchip { opacity: .35
   .rx .rx-e { font-size: 12px; }
   .notif .n-body p { -webkit-line-clamp: 2; }
 }
+
+/* ══════════════════════════════════════════════════════════
+   🤝 AI 협업 자동화 (2026-11-29)
+   · 작업실 담당자 연동 · 초안 교차 검수 · 토론 진행자 · 자동 회의 소집
+   ══════════════════════════════════════════════════════════ */
+
+/* 🎙️ 토론 바 */
+.debate-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 0 10px 6px; padding: 7px 10px;
+  background: #f4efff; border: 2px solid #d9ccff; border-radius: 12px;
+  font-size: 12px; color: var(--ink);
+}
+.debate-bar .db-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; flex: 1 1 auto; }
+.debate-bar .db-tag { color: var(--brand); font-size: 12px; white-space: nowrap; }
+.debate-bar .db-topic { font-weight: 700; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.debate-bar .db-round { background: var(--brand); color: #fff; border-radius: 999px; padding: 1px 9px; font-weight: 700; white-space: nowrap; }
+.debate-bar .db-fac, .debate-bar .db-parts { color: var(--ink-2); white-space: nowrap; }
+.debate-bar .db-acts { display: flex; gap: 3px; flex-wrap: wrap; }
+
+/* 📝 초안 모드 안내 */
+.draft-note {
+  display: flex; align-items: center; gap: 7px;
+  margin: 0 10px 4px; padding: 5px 9px;
+  background: #fff7e0; border: 2px dashed #f0cc7a; border-radius: 10px;
+  font-size: 11.5px; color: #7a5c1e;
+}
+.draft-note .dn-body { min-width: 0; flex: 1 1 auto; }
+.draft-note .dn-off { border: 0; background: transparent; color: #a8762a; font-size: 11px; font-weight: 700; }
+
+/* 말풍선 검수 배지 · 검수 카드 */
+.chat-log .msg.is-draft .text { box-shadow: inset 0 0 0 2px #f0cc7a; }
+.rv-badge {
+  display: inline-flex; align-items: center; gap: 3px;
+  margin: 3px 2px 0; padding: 1px 7px; border-radius: 999px;
+  background: #eef4ff; border: 1.5px solid #cdddfb; color: #3d5f97;
+  font-size: 10.5px; font-weight: 700; position: relative; z-index: 2;
+}
+.rv-badge.done { background: #e6f8ec; border-color: #b6e3c5; color: #2b7a48; }
+
+/* 작업실 카드의 AI 자동 처리 상태 */
+.task .t-ai { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+.task .t-ai .ai-state {
+  padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 700;
+  background: #eef4ff; border: 1.5px solid #cdddfb; color: #3d5f97;
+}
+.task .t-ai .ai-state.doing { background: #fff4e0; border-color: #f3d8a8; color: #946a15; }
+.task .t-ai .ai-state.done { background: #e6f8ec; border-color: #b6e3c5; color: #2b7a48; }
+.task .t-ai .ai-state.failed { background: #fdeeea; border-color: #f3c8bd; color: #b8442f; }
+.task .t-sum {
+  margin-top: 5px; padding: 5px 8px; border-radius: 9px;
+  background: #fbf9f3; border: 1.5px dashed var(--line);
+  font-size: 11.5px; color: var(--ink-2); white-space: pre-wrap;
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.task-urgent { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: #b8442f; white-space: nowrap; }
+
+/* 📣 자동 소집 규칙 박스 */
+.rule-box {
+  display: grid; gap: 8px; padding: 10px 12px;
+  background: #fbf8f1; border: 2px solid var(--line); border-radius: 12px;
+}
+.rule-box h3 { font-size: 13px; color: var(--brand); }
+.rule-box .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rule-box input[type="time"] {
+  padding: 6px 9px; border: 2px solid var(--line); border-radius: 10px; background: #fff; font-weight: 700;
+}
+#debateParts .chip.is-on, #ruleTimeTargets .chip.is-on,
+#ruleCafeTargets .chip.is-on, #ruleTaskTargets .chip.is-on {
+  background: var(--brand); color: #fff; border-color: var(--brand);
+}
+#debateParts .chip, #ruleTimeTargets .chip, #ruleCafeTargets .chip, #ruleTaskTargets .chip {
+  border: 2px solid var(--line); background: #fff; border-radius: 999px;
+  padding: 3px 9px; font-size: 11.5px; font-weight: 700; color: var(--ink-2);
+}

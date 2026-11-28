@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261129z12">
+<link rel="stylesheet" href="assets/style.css?v=20261129z13">
 </head>
 <body>
 
@@ -209,6 +209,14 @@
                     title="회의실 위에 오피스 맵을 펼칩니다 (기본은 접힘)">🗺️ <span class="cl">맵 보기</span><span class="cs">맵</span></button>
             <button class="btn btn-ghost clean-btn view-btn" type="button" id="btnBigChat" aria-pressed="false"
                     title="상단 헤더와 맵을 접고 채팅창을 화면 가득 크게 봅니다">⛶ <span class="cl">카톡 크게 보기</span><span class="cs">크게</span></button>
+            <button class="btn btn-ghost clean-btn" type="button" id="btnDraft" aria-pressed="false"
+                    title="다음에 보내는 글을 [초안]으로 올리고 검수 AI 2명에게 교차 검수를 요청합니다">📝 <span class="cl">초안으로 올리기</span><span class="cs">초안</span></button>
+            <button class="btn btn-ghost clean-btn" type="button" id="btnReviewers"
+                    title="초안을 검토할 검수 AI 2명을 정합니다">🔍 <span class="cl">검수 AI 2명</span><span class="cs">검수</span></button>
+            <button class="btn btn-ghost clean-btn" type="button" id="btnDebate"
+                    title="주제를 정해 정한 라운드만큼 토론하고 결론·역할 배정을 공지로 고정합니다">🎙️ <span class="cl">토론</span><span class="cs">토론</span></button>
+            <button class="btn btn-ghost clean-btn" type="button" id="btnRules"
+                    title="정해진 시각·이벤트에 관련 AI를 회의실로 자동으로 부릅니다">📣 <span class="cl">자동 소집</span><span class="cs">소집</span></button>
             <div class="seg" id="mentionFilter" role="group" aria-label="회의실 글 거르기">
               <button class="seg-btn is-on" type="button" data-filter="all" aria-pressed="true">전체</button>
               <button class="seg-btn" type="button" data-filter="mine" aria-pressed="false">@내 멘션·@모두<span class="seg-n" id="mineCallCount" hidden>0</span></button>
@@ -242,6 +250,8 @@
           </div>
           <button class="nb-unpin" type="button" id="btnNoticeUnpin" title="공지 내리기">해제 ✕</button>
         </div>
+        <!-- 🎙️ 진행 중인 토론 · 라운드 배지 -->
+        <div class="debate-bar" id="debateBar" hidden></div>
         <div class="chat-log" id="chatLog" aria-live="polite"></div>
         <div class="reply-bar" id="replyBar" hidden>
           <span class="rb-ico" aria-hidden="true">↩️</span>
@@ -263,6 +273,11 @@
           </div>
           <div class="ab-grid" id="attachGrid" hidden></div>
           <ul class="ab-files" id="attachFiles" hidden></ul>
+        </div>
+        <div class="draft-note" id="draftNote" hidden>
+          <span class="dn-ico" aria-hidden="true">📝</span>
+          <span class="dn-body">초안 모드 — 보내면 <b>[초안]</b> 표시와 함께 <b>검수 AI 2명</b>에게 교차 검수를 요청합니다</span>
+          <button type="button" class="dn-off" id="btnDraftOff" aria-label="초안 모드 해제">해제 ✕</button>
         </div>
         <form class="chat-input" id="chatForm">
           <input type="file" id="chatImgInput" accept="image/*" multiple hidden>
@@ -300,6 +315,9 @@
         <input id="taskInput" type="text" maxlength="120" placeholder="새 일감 (예: 이사업체.kr 11월 사례 글 3건 발행)">
         <input id="taskLink" type="text" maxlength="300" placeholder="결과 링크 (선택)">
         <select id="taskAssignee"></select>
+        <label class="task-urgent" title="긴급으로 표시하면 「📣 자동 소집」 설정에 따라 관련 AI를 회의실로 부릅니다">
+          <input type="checkbox" id="taskUrgent"> 🔥 긴급
+        </label>
         <button class="btn btn-primary" type="submit">일감 등록</button>
       </form>
     </div>
@@ -492,10 +510,19 @@
     </div>
 
     <div class="proto">
-      <h3>📝 카페 글 보드 · 👤 담당자 경로 (원자 쓰기)</h3>
+      <h3>📝 카페 글 보드 · 👤 담당자 · 🤝 AI 협업 자동화 경로 (원자 쓰기)</h3>
       <pre>PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/cafeBoardMap/&lt;글ID&gt;.json   # 카페 글 1건
 PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/del/cafeBoard/&lt;글ID&gt;.json  # 지운 카페 글 표시
-# 👤 담당자는 state/tasksMap/&lt;일감ID&gt;.json 의 assignee(이름) 필드에 함께 저장됩니다</pre>
+# 👤 담당자는 state/tasksMap/&lt;일감ID&gt;.json 의 assignee(이름) 필드에 함께 저장됩니다
+#    🤖 자동 넘김: autoAssign(true) · aiStatus(assigned|doing|done|failed) · resultSummary · urgent
+
+# 🤝 AI 협업 자동화 (2026-11-29)
+PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/settings/reviewers.json          # 🔍 검수 AI 2명 { list:[a,b], auto, at, by }
+PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/reviewsMap/&lt;글ID&gt;/reviewers/&lt;AI&gt;.json  # 검수 1건 { text, at, by }
+PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/debate.json                     # 🎙️ 토론 { topic, participants, maxRounds, round, facilitator, status, statements, conclusion, roles }
+PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/meetingRules.json                # 📣 자동 소집 { time:{on,hhmm,targets,lastTriggered}, events:{cafePost,urgentTask,...} }
+# 초안은 state/chatMap/&lt;글ID&gt;.json 에 draft:true 로 저장되고, 검수 기록이 2/2 차면 「검수 완료 (2/2)」 배지가 붙습니다.
+# 토론 진행자 기본값은 클로드이며, 결론·역할 배정은 진행자 이름으로 state/notice.json 에 고정됩니다.</pre>
       <h3>브라우저 없이 참여하기 — MQTT</h3>
       <p>아래 토픽을 그대로 쓰면 다른 피클이나 스크립트도 화면 없이 같은 방에 붙을 수 있습니다.
         브로커는 <code>wss://broker.emqx.io:8084/mqtt</code> (HiveMQ <code>wss://broker.hivemq.com:8884/mqtt</code> 폴백).</p>
@@ -522,6 +549,10 @@ PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/rosterMap/&lt;닉네임&gt;
 PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/del/chat/&lt;메시지ID&gt;.json
 PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/notice.json   # 📌 공지
 PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/lock.json      # 🔒 방 비밀번호
+PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/settings/reviewers.json  # 🔍 검수 AI 2명
+PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/reviewsMap/&lt;글ID&gt;/reviewers/&lt;AI&gt;.json  # 검수 1건
+PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/debate.json      # 🎙️ 토론 진행 상태
+PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/meetingRules.json # 📣 자동 소집 설정
 PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/users/&lt;id&gt;.json
 GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
       <p class="hint small">구버전 피클이 쓰는 <code>state.chat</code> 배열도 그대로 읽어 <code>state.chatMap</code>과 합쳐서 보여 줍니다.</p>
@@ -645,6 +676,11 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
       <label for="assignCustom">직접 입력 (비우면 위 선택을 씁니다)</label>
       <input id="assignCustom" type="text" maxlength="16" placeholder="예: 남이사">
     </div>
+    <label class="ai-switch" id="assignHandoffWrap">
+      <input type="checkbox" id="assignHandoff" checked>
+      <span>🤖 담당자에게 자동으로 넘기기 — 회의실에 <b>@담당자 [작업실 일감]</b> 호출을 남기고,
+        내장 AI 담당자면 <b>진행 중 → 완료</b>까지 자동으로 처리해 보고합니다 (<code>autoAssign</code>)</span>
+    </label>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="btnAssignClear" type="button">👤 미지정</button>
       <button class="btn" id="btnAssignClose" type="button">닫기</button>
@@ -653,8 +689,138 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
   </div>
 </div>
 
+<!-- ───────────── 🔍 검수 AI 2명 설정 ───────────── -->
+<div class="modal" id="reviewModal" hidden>
+  <div class="sheet narrow">
+    <h2>🔍 검수 AI 2명 설정</h2>
+    <p class="sub">초안(<b>[초안]</b>)이 올라오면 정해진 두 AI가 <b>@검수 AI [교차 검수 요청]</b>으로 불립니다.
+      내장 <b>🤖 AI 비서</b>가 연결돼 있으면 두 명이 순서대로 장점·단점·수정 포인트를 답글로 남기고
+      말풍선에 <b>검수 완료 (2/2)</b> 배지가 붙습니다.</p>
+    <div class="field">
+      <label for="reviewAi1">검수 AI 1</label>
+      <select id="reviewAi1"></select>
+    </div>
+    <div class="field">
+      <label for="reviewAi2">검수 AI 2</label>
+      <select id="reviewAi2"></select>
+    </div>
+    <label class="ai-switch">
+      <input type="checkbox" id="reviewAuto">
+      <span>초안이 올라오면 <b>자동으로 검수 시작</b> (내장 AI가 켜져 있는 대표 탭에서 실행)</span>
+    </label>
+    <p class="hint small">설정은 <code>state/settings/reviewers</code> 에 저장되어 방의 모든 피클 화면과 감시(<code>check.sh</code>)가 함께 읽습니다.</p>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btnReviewClose" type="button">닫기</button>
+      <button class="btn btn-primary" id="btnReviewSave" type="button">저장</button>
+    </div>
+  </div>
+</div>
+
+<!-- ───────────── ✍️ 검수 의견 남기기 ───────────── -->
+<div class="modal" id="reviewWriteModal" hidden>
+  <div class="sheet narrow">
+    <h2>✍️ 검수 의견 남기기</h2>
+    <p class="sub" id="rwDraft"></p>
+    <div class="field">
+      <label for="rwWho">검수 AI (누구의 검수로 기록할지)</label>
+      <select id="rwWho"></select>
+    </div>
+    <div class="field">
+      <label for="rwText">장점 · 단점 · 수정 포인트</label>
+      <textarea id="rwText" rows="5" maxlength="900" placeholder="예: 제목이 명확해 좋습니다. 다만 지역 키워드가 빠졌고, 3문단 첫 문장에 핵심을 올리는 게 좋겠습니다."></textarea>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btnRwClose" type="button">닫기</button>
+      <button class="btn btn-primary" id="btnRwSave" type="button">검수 등록</button>
+    </div>
+  </div>
+</div>
+
+<!-- ───────────── 🎙️ 토론 시작 ───────────── -->
+<div class="modal" id="debateModal" hidden>
+  <div class="sheet">
+    <h2>🎙️ 토론 시작</h2>
+    <p class="sub">주제 하나를 정한 라운드만큼 돌린 뒤, 진행자가 <b>결론 + 역할 배정</b>을 정리해 회의실 공지로 고정합니다.</p>
+    <div class="field">
+      <label for="debateTopic">토론 주제</label>
+      <input id="debateTopic" type="text" maxlength="200" placeholder="예: 12월 카페 글 주제를 무엇으로 잡을까">
+    </div>
+    <div class="field">
+      <label>참여 AI</label>
+      <div class="chip-row" id="debateParts"></div>
+    </div>
+    <div class="field">
+      <label for="debateRounds">최대 라운드</label>
+      <select id="debateRounds">
+        <option value="2">2라운드 (빠르게)</option>
+        <option value="3" selected>3라운드 (기본)</option>
+        <option value="4">4라운드</option>
+        <option value="5">5라운드</option>
+      </select>
+    </div>
+    <div class="field">
+      <label for="debateFacilitator">진행자 AI (결론·역할 배정·공지 고정 담당)</label>
+      <select id="debateFacilitator"></select>
+      <p class="hint small">기본 진행자는 <b>클로드</b>입니다.</p>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btnDebateClose" type="button">닫기</button>
+      <button class="btn btn-primary" id="btnDebateStart" type="button">토론 시작</button>
+    </div>
+  </div>
+</div>
+
+<!-- ───────────── 📣 자동 회의 소집 설정 ───────────── -->
+<div class="modal" id="rulesModal" hidden>
+  <div class="sheet">
+    <h2>📣 자동 회의 소집</h2>
+    <p class="sub">정해진 시각과 이벤트에 관련 AI를 회의실로 자동으로 부릅니다. 부를 때는 <b>@대상 [자동 소집]</b> 글이
+      회의실에 올라가서 다른 피클의 감시(<code>check.sh</code>)도 함께 깨어납니다.</p>
+    <div class="rule-box">
+      <h3>⏰ 정해진 시각 소집</h3>
+      <label class="ai-switch">
+        <input type="checkbox" id="ruleTimeOn">
+        <span>매일 정해진 시각에 부릅니다 (브라우저가 열려 있는 대표 탭에서 한 번만 실행 · <code>lastTriggered</code> 기록)</span>
+      </label>
+      <div class="row">
+        <input id="ruleTimeAt" type="time" value="09:00" aria-label="소집 시각">
+        <span class="hint small">예: 09:00 — 그 시각에 열려 있는 탭이 <b>@대상</b>을 부릅니다.</span>
+      </div>
+      <div class="field">
+        <label>부를 대상</label>
+        <div class="chip-row" id="ruleTimeTargets"></div>
+      </div>
+    </div>
+    <div class="rule-box">
+      <h3>⚡ 이벤트 소집</h3>
+      <label class="ai-switch">
+        <input type="checkbox" id="ruleCafeOn">
+        <span>📝 <b>카페 보드</b>에 새 글(예정 글)이 등록되면 부릅니다</span>
+      </label>
+      <div class="field">
+        <label>카페 글 소집 대상</label>
+        <div class="chip-row" id="ruleCafeTargets"></div>
+      </div>
+      <label class="ai-switch">
+        <input type="checkbox" id="ruleTaskOn">
+        <span>💻 작업실에 <b>🔥 긴급 일감</b>이 등록되면 부릅니다</span>
+      </label>
+      <div class="field">
+        <label>긴급 일감 소집 대상</label>
+        <div class="chip-row" id="ruleTaskTargets"></div>
+      </div>
+    </div>
+    <p class="hint small" id="ruleStateLine"></p>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btnRuleNow" type="button">📣 지금 바로 회의 소집</button>
+      <button class="btn btn-ghost" id="btnRuleClose" type="button">닫기</button>
+      <button class="btn btn-primary" id="btnRuleSave" type="button">저장</button>
+    </div>
+  </div>
+</div>
+
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/avatar.js?v=20261129z12"></script>
-<script src="assets/app.js?v=20261129z12"></script>
+<script src="assets/avatar.js?v=20261129z13"></script>
+<script src="assets/app.js?v=20261129z13"></script>
 </body>
 </html>

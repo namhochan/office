@@ -63,6 +63,15 @@
   const ASSIGN_CUSTOM = '__custom';
   const CAFE_KEEP = 400;      // 카페 글 보관 상한
 
+  /* 🤝 AI 협업 자동화 — 교차 검수 · 토론 진행자 · 자동 회의 소집 */
+  const REVIEW_DEFAULT = ['세라', '자비스'];   // 검수 AI 2명 기본값
+  const REVIEW_NEED = 2;                       // 검수 완료로 볼 인원
+  const DEBATE_FACILITATOR_DEFAULT = '클로드';  // 🎙️ 토론 진행자 기본값 (한땀님 지시 2026-11-29)
+  const DEBATE_ROUNDS_DEFAULT = 3;
+  const DEBATE_MAX_ROUNDS = 5;
+  const DEBATE_ROLE_POOL = ['총괄', '자료 조사', '초안 작성', '검수', '발행', '기록·공지'];
+  const RULE_NAME_MAX = 9;
+
   /* ───────────── 유틸 ───────────── */
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -192,7 +201,13 @@
     return null;
   })();
 
-  let doc = { v: 1, chat: [], pins: [], tasks: [], cafe: [], roster: [], del: { pins: [], tasks: [], chat: [], cafeBoard: [] }, notice: null, lock: null, ts: 0 };
+  let doc = {
+    v: 1, chat: [], pins: [], tasks: [], cafe: [], roster: [],
+    del: { pins: [], tasks: [], chat: [], cafeBoard: [] },
+    notice: null, lock: null,
+    reviews: {}, reviewers: null, debate: null, rules: null,   // 🤝 AI 협업 자동화
+    ts: 0
+  };
   const roster = new Map();          // id → presence
   const topicBase = 'pickle-office/v1/' + ROOM;
   const T_STATE = topicBase + '/state';
@@ -260,6 +275,10 @@
       },
       notice: normNotice(d.notice),
       lock: normLock(d.lock),
+      reviews: normReviewsMap(d.reviews),
+      reviewers: normReviewers(d.reviewers),
+      debate: normDebate(d.debate),
+      rules: normRules(d.rules),
       ts: d.ts || 0
     };
   }
@@ -271,6 +290,13 @@
     out.assignee = String(out.assignee || '').trim().slice(0, 16);
     out.link = String(out.link || '').slice(0, 500);
     out.updatedAt = out.updatedAt || out.at || Date.now();
+    /* 🤖 AI 자동 처리 상태 — 외부 피클도 같은 필드로 결과를 남길 수 있다 */
+    out.autoAssign = !!out.autoAssign;
+    out.urgent = !!out.urgent;
+    out.aiStatus = ['assigned', 'doing', 'done', 'failed'].indexOf(out.aiStatus) >= 0 ? out.aiStatus : '';
+    out.resultSummary = clipTextKeep(out.resultSummary, 900);
+    out.resultLink = String(out.resultLink || out.link || '').slice(0, 500);
+    if (out.aiStatus === 'done' && out.status !== 'done') out.status = 'done';
     return out;
   }
   /* 📝 카페 글 한 건 — 작성자·상태·게시판·제목·핵심 키워드·발행 URL */
@@ -311,6 +337,134 @@
   function normLock(l) {
     if (!l || typeof l !== 'object' || !l.h) return null;
     return { v: 1, h: String(l.h), salt: String(l.salt || ''), at: l.at || 0, by: l.by || '' };
+  }
+
+  /* ───────────── 🤝 AI 협업 자동화 정규화 ─────────────
+     · reviewers  : state/settings/reviewers — 초안을 검토할 AI 2명
+     · debate     : state/debate — 주제·참여 AI·라운드·진행자·결론·역할 배정
+     · rules      : state/meetingRules — 정해진 시각·이벤트 자동 소집
+     · reviews    : state/reviewsMap/<글ID> — 초안별 검수 기록 (검수 완료 N/2 배지) */
+  function normNameList(v, max) {
+    const out = [];
+    const raw = Array.isArray(v) ? v : String(v == null ? '' : v).split(/[,\n]/);
+    raw.forEach(function (n) {
+      const s = String(n == null ? '' : n).replace(/^@+/, '').trim().slice(0, 16);
+      if (s && s !== '미지정' && s !== '모두' && out.indexOf(s) < 0) out.push(s);
+    });
+    return out.slice(0, max || 8);
+  }
+  /* 소집 대상은 '@모두' 도 하나의 값으로 보존한다 */
+  function normTargets(v) {
+    const out = [];
+    const raw = Array.isArray(v) ? v : String(v == null ? '' : v).split(/[,\n]/);
+    raw.forEach(function (n) {
+      let s = String(n == null ? '' : n).trim().slice(0, 16);
+      if (!s) return;
+      if (s === '모두' || s === '@모두' || s === '전원' || s === '@전원') s = '@모두';
+      else s = s.replace(/^@+/, '');
+      if (s && out.indexOf(s) < 0) out.push(s);
+    });
+    if (!out.length) out.push('@모두');
+    return out.slice(0, RULE_NAME_MAX);
+  }
+  function normReviewers(v) {
+    const list = normNameList(Array.isArray(v) ? v : (v && v.list), REVIEW_NEED);
+    return {
+      list: (list.length ? list : REVIEW_DEFAULT.slice()).slice(0, REVIEW_NEED),
+      auto: !(v && v.auto === false),
+      at: (v && v.at) || 0,
+      by: String((v && v.by) || '').slice(0, 16)
+    };
+  }
+  function normDebate(d) {
+    if (!d || typeof d !== 'object' || !d.id) return null;
+    const maxRounds = clamp(parseInt(d.maxRounds, 10) || DEBATE_ROUNDS_DEFAULT, 1, DEBATE_MAX_ROUNDS);
+    const round = clamp(parseInt(d.round, 10) || 1, 1, maxRounds);
+    const st = Array.isArray(d.statements) ? d.statements.map(function (s) {
+      if (!s || typeof s !== 'object') return null;
+      return {
+        round: clamp(parseInt(s.round, 10) || 1, 1, DEBATE_MAX_ROUNDS),
+        nick: String(s.nick || '').slice(0, 16), text: clipTextKeep(s.text, 600), at: s.at || 0
+      };
+    }).filter(function (s) { return s && s.nick; }).slice(-80) : [];
+    const roles = Array.isArray(d.roles) ? d.roles.map(function (r) {
+      if (!r) return null;
+      if (typeof r === 'string') return { name: r.slice(0, 16), role: '' };
+      return { name: String(r.name || '').slice(0, 16), role: clipTextKeep(r.role, 120) };
+    }).filter(function (r) { return r && r.name; }).slice(0, 10) : [];
+    return {
+      id: String(d.id).slice(0, 40),
+      topic: clipTextKeep(d.topic, 200),
+      participants: normNameList(d.participants, 8),
+      maxRounds: maxRounds,
+      round: round,
+      facilitator: String(d.facilitator || DEBATE_FACILITATOR_DEFAULT).slice(0, 16),
+      status: d.status === 'done' ? 'done' : 'open',
+      statements: st,
+      roles: roles,
+      conclusion: clipTextKeep(d.conclusion, 1200),
+      at: d.at || 0,
+      by: String(d.by || '').slice(0, 16),
+      startedAt: d.startedAt || d.at || 0,
+      doneAt: d.doneAt || 0
+    };
+  }
+  function normRules(r) {
+    const t = (r && r.time) || {};
+    const e = (r && r.events) || {};
+    return {
+      time: {
+        on: !!t.on,
+        hhmm: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t.hhmm || '')) ? String(t.hhmm) : '09:00',
+        targets: normTargets(t.targets),
+        lastTriggered: String(t.lastTriggered || '').slice(0, 60)
+      },
+      events: {
+        cafePost: !!e.cafePost,
+        cafeTargets: normTargets(e.cafeTargets),
+        urgentTask: !!e.urgentTask,
+        taskTargets: normTargets(e.taskTargets),
+        lastCafeAt: e.lastCafeAt || 0,
+        lastUrgentAt: e.lastUrgentAt || 0
+      },
+      at: (r && r.at) || 0,
+      by: String((r && r.by) || '').slice(0, 16)
+    };
+  }
+  function normReviewsMap(v) {
+    const out = {};
+    if (!v || typeof v !== 'object') return out;
+    const list = Array.isArray(v) ? v : Object.keys(v).map(function (k) {
+      const x = v[k];
+      return (x && typeof x === 'object') ? Object.assign({ id: x.msgId || k }, x) : null;
+    });
+    list.forEach(function (x) {
+      if (!x) return;
+      const id = String(x.msgId || x.id || '');
+      if (!id) return;
+      const who = {};
+      const src = (x.reviewers && typeof x.reviewers === 'object') ? x.reviewers : {};
+      Object.keys(src).forEach(function (n) {
+        const w = src[n];
+        const rec = (typeof w === 'string') ? { text: w } : w;
+        if (!rec || !rec.text) return;
+        who[n] = { text: clipTextKeep(rec.text, 900), at: rec.at || 0, by: String(rec.by || '').slice(0, 40) };
+      });
+      out[id] = { id: id, need: clamp(parseInt(x.need, 10) || REVIEW_NEED, 1, REVIEW_NEED), reviewers: who, at: x.at || 0 };
+    });
+    return out;
+  }
+  /* 여러 화면의 검수 기록을 글ID 단위로 합친다 */
+  function mergeReviews(a, b) {
+    const out = {};
+    Object.keys(a || {}).forEach(function (k) { out[k] = a[k]; });
+    Object.keys(b || {}).forEach(function (k) {
+      const x = b[k], y = out[k];
+      if (!y) { out[k] = x; return; }
+      const who = Object.assign({}, y.reviewers || {}, x.reviewers || {});
+      out[k] = { id: k, need: Math.max(y.need || 0, x.need || 0) || REVIEW_NEED, reviewers: who, at: Math.max(y.at || 0, x.at || 0) };
+    });
+    return out;
   }
   function unionBy(a, b, verKey) {
     const m = new Map();
@@ -356,6 +510,11 @@
       del: del,
       notice: pickLatest(l.notice, i.notice),
       lock: pickLatest(l.lock, i.lock),
+      /* 🤝 교차 검수 기록은 글ID 단위로 검수자별 병합, 나머지는 최신 설정을 쓴다 */
+      reviews: mergeReviews(l.reviews, i.reviews),
+      reviewers: pickLatest(l.reviewers, i.reviewers) || normReviewers(null),
+      debate: pickLatest(l.debate, i.debate),
+      rules: pickLatest(l.rules, i.rules) || normRules(null),
       ts: Math.max(l.ts || 0, i.ts || 0)
     };
   }
@@ -582,7 +741,12 @@
       cafe: unionBy(mapVals(raw.cafeBoard), mapVals(raw.cafeBoardMap), 'updatedAt'),
       roster: rosterAll,
       del: { chat: mapVals(d.chat), pins: mapVals(d.pins), tasks: mapVals(d.tasks), cafeBoard: mapVals(d.cafeBoard) },
-      notice: raw.notice, lock: raw.lock, ts: raw.ts || 0
+      notice: raw.notice, lock: raw.lock, ts: raw.ts || 0,
+      /* 🤝 AI 협업 자동화 */
+      reviews: raw.reviewsMap,
+      reviewers: (raw.settings && raw.settings.reviewers) || null,
+      debate: raw.debate || null,
+      rules: raw.meetingRules || null
     });
   }
   let staleRosterKeys = [];
@@ -755,6 +919,45 @@
       const before = JSON.stringify(doc.notice);
       doc.notice = normNotice(data);
       board = before !== JSON.stringify(doc.notice);
+    } else if (a === 'reviewsMap') {
+      /* 🔍 초안 1건의 검수 기록 — 검수자 한 명단 원자적으로 쓰인다 */
+      if (!b) return;
+      doc.reviews = doc.reviews || {};
+      const cur = doc.reviews[b] || { id: b, need: REVIEW_NEED, reviewers: {}, at: 0 };
+      if (!data || typeof data !== 'object') {
+        if (!seg[2]) delete doc.reviews[b];
+        else if (seg[2] === 'reviewers' && seg[3]) delete cur.reviewers[seg[3]];
+        board = true;
+      } else if (seg[2] === 'reviewers' && seg[3]) {
+        if (data.text) {
+          cur.reviewers[seg[3]] = { text: clipTextKeep(data.text, 900), at: data.at || 0, by: String(data.by || '') };
+          cur.at = Math.max(cur.at || 0, data.at || 0);
+        }
+        doc.reviews[b] = cur;
+        board = true;
+      } else if (seg[2] === 'reviewers') {
+        Object.keys(data).forEach(function (n) {
+          const w = data[n];
+          if (w && w.text) cur.reviewers[n] = { text: clipTextKeep(w.text, 900), at: w.at || 0, by: String(w.by || '') };
+        });
+        doc.reviews[b] = cur;
+        board = true;
+      } else {
+        const one = {}; one[b] = data;
+        const merged = normReviewsMap(one)[b];
+        if (merged) doc.reviews[b] = merged;
+        board = true;
+      }
+    } else if (a === 'settings') {
+      if (b !== 'reviewers' || !data || typeof data !== 'object') return;
+      doc.reviewers = normReviewers(data);
+      board = true;
+    } else if (a === 'debate') {
+      doc.debate = normDebate(data);
+      board = true;
+    } else if (a === 'meetingRules') {
+      doc.rules = normRules(data);
+      board = true;
     } else if (a === 'lock') {
       doc.lock = normLock(data);
       lock = true;
@@ -778,8 +981,16 @@
       });
       return;
     }
-    if (a === 'chatMap' || a === 'pinsMap' || a === 'tasksMap' || a === 'cafeBoardMap' || a === 'rosterMap') {
+    if (a === 'chatMap' || a === 'pinsMap' || a === 'tasksMap' || a === 'cafeBoardMap' || a === 'rosterMap' || a === 'reviewsMap') {
       Object.keys(data).forEach(function (id) { applyDbDelta([a, id], data[id] === undefined ? null : data[id]); });
+      return;
+    }
+    if (a === 'settings') {
+      if (seg.length === 1) {
+        Object.keys(data).forEach(function (k) { applyDbDelta(['settings', k], data[k] === undefined ? null : data[k]); });
+        return;
+      }
+      applyDbDelta(seg, data);
       return;
     }
     if (a === 'del') {
@@ -871,6 +1082,7 @@
         v: 1, chat: doc.chat.slice(-CHAT_MAX), pins: doc.pins, tasks: doc.tasks, cafe: doc.cafe,
         roster: doc.roster || [],
         del: doc.del || { pins: [], tasks: [], chat: [], cafeBoard: [] }, notice: doc.notice || null, lock: doc.lock || null,
+        reviews: doc.reviews || {}, reviewers: doc.reviewers || null, debate: doc.debate || null, rules: doc.rules || null,
         ts: doc.ts, by: me ? me.name : ''
       };
       const j = JSON.stringify(payload);
@@ -1381,6 +1593,7 @@
     if (away) addUnread(fresh.length, mCount);
     fresh.forEach(function (m) {
       if (!m.ai && mentionsAI(m.text)) askAI(m.text, m);
+      if (m.draft) maybeAutoReview(m);
     });
     fresh.slice(-3).forEach(function (m) {
       const mention = isForMe(m);
@@ -1625,6 +1838,7 @@
       : '';
     const noticed = isNoticeMsg(m);
     const hasText = !!String(m.text || '').trim();
+    const isDraft = !!m.draft;
     /* 사진은 말풍선 안 썸네일로 — 여러 장이면 그리드, 누르면 크게 보기(라이트박스) */
     const pics = msgImages(m);
     const imgHTML = galleryHTML(m, pics);
@@ -1634,9 +1848,13 @@
     /* 상대 글에만 아바타·닉네임(대표/AI 배지)을 보여 준다 — 카톡처럼 내 글은 말풍선만 */
     const metaBits = [];
     if (!mine) metaBits.push('<b>' + aiMark(m) + crownHTML(m.nick) + esc(m.nick || '피클') + '</b>' + aiPill(m) + rolePill(m.nick));
+    if (isDraft) {
+      const n = reviewDoneCount(m.id);
+      metaBits.push('<span class="rv-badge' + (n >= REVIEW_NEED ? ' done' : '') + '" title="초안 검수 완료 ' + n + '/' + REVIEW_NEED + '">🔍 검수 ' + n + '/' + REVIEW_NEED + '</span>');
+    }
     if (noticed) metaBits.push('<span class="pin-flag" title="회의실 상단 고정 공지">📌 공지</span>');
     const meta = metaBits.length ? '<div class="meta">' + metaBits.join('') + '</div>' : '';
-    return '<div class="msg ' + (mine ? 'mine' : '') + (isBoss(m.nick) ? ' boss' : '') + (m.ai ? ' ai' : '') + (noticed ? ' is-notice' : '') + '" data-msg="' + esc(m.id) + '">' +
+    return '<div class="msg ' + (mine ? 'mine' : '') + (isBoss(m.nick) ? ' boss' : '') + (m.ai ? ' ai' : '') + (noticed ? ' is-notice' : '') + (isDraft ? ' is-draft' : '') + '" data-msg="' + esc(m.id) + '">' +
       '<span class="ava">' + avatarSVG(charParts(m), 34) + '</span>' +
       '<div class="body">' + meta +
         '<div class="bubble-row"><div class="bubble-col">' + q +
@@ -1652,6 +1870,12 @@
           '<span class="rx-e">📌</span><span class="rx-l">' + (noticed ? '공지중' : '공지') + '</span></button>' +
         '<button class="rx task-btn" type="button" data-towork="' + esc(m.id) + '" title="작업실 「오늘 할 일」에 추가">' +
           '<span class="rx-e">💻</span><span class="rx-l">일감</span></button>' +
+        (isDraft
+          ? '<button class="rx" type="button" data-rw="' + esc(m.id) + '" title="검수 의견을 기록합니다">' +
+              '<span class="rx-e">🔍</span><span class="rx-l">검수 의견</span></button>' +
+            '<button class="rx" type="button" data-ai-review="' + esc(m.id) + '" title="내장 AI가 검수 AI 2명의 검수를 대신 남깁니다">' +
+              '<span class="rx-e">🤖</span><span class="rx-l">AI 검수</span></button>'
+          : '') +
         '<button class="rx del-btn" type="button" data-delmsg="' + esc(m.id) + '" title="이 메시지 지우기">' +
           '<span class="rx-e">🗑️</span><span class="rx-l">삭제</span></button>' +
       '</div></div></div>';
@@ -2570,6 +2794,14 @@
       const tag = '@' + replyTo.nick;
       if (body && String(body).toLowerCase().indexOf(tag.toLowerCase()) < 0) msg.text = tag + ' ' + body;
     }
+    /* 📝 초안 모드 — 다음 글에 [초안] 표시를 붙이고 검수 AI 2명에게 검토를 요청한다 */
+    if (draftMode) {
+      msg.draft = true;
+      const t = String(msg.text || '').trim();
+      if (t && !/^\s*\[초안\]/.test(t)) msg.text = '[초안] ' + t;
+      else if (!t) msg.text = '[초안]';
+      setDraftMode(false);
+    }
     const over = pushChat(msg);
     clearReply();
     clearAttach();
@@ -2578,6 +2810,7 @@
     dbChatPut(msg);
     publishState(60);
     if (over > 0) toast('오래된 메시지 ' + over + '개를 자동 정리했습니다 (최대 ' + CHAT_MAX + '개 보관)', 3400);
+    if (msg.draft) requestReview(msg);
     if (mentionsAI(msg.text)) askAI(msg.text, msg);
   }
 
@@ -2762,21 +2995,33 @@
         const link = t.link
           ? '<a class="t-link" href="' + esc(t.link) + '" target="_blank" rel="noopener noreferrer" draggable="false" title="' + esc(t.link) + '">🔗 ' + esc(linkHost(t.link)) + '</a>'
           : '<span class="t-nolink">🔗 결과 링크 없음</span>';
+        const aiState = (function () {
+          if (t.aiStatus === 'assigned') return '<span class="ai-state">🤖 자동 착수 대기</span>';
+          if (t.aiStatus === 'doing') return '<span class="ai-state doing">🤖 AI 작업 중</span>';
+          if (t.aiStatus === 'done') return '<span class="ai-state done">🤖 AI 완료</span>';
+          if (t.aiStatus === 'failed') return '<span class="ai-state failed">🤖 자동 처리 실패</span>';
+          return t.autoAssign ? '<span class="ai-state">🤖 자동 넘김</span>' : '';
+        })();
+        const urgentPill = t.urgent ? '<span class="ai-state failed">🔥 긴급</span>' : '';
         return '<li class="task ' + (k === 'done' ? 'done' : '') + '" draggable="true" data-task="' + esc(t.id) + '">' +
           '<div class="t-title">' + esc(t.title) + '</div>' +
           '<div class="t-linkrow">' + link + '</div>' +
+          ((aiState || urgentPill) ? '<div class="t-ai">' + urgentPill + aiState + '</div>' : '') +
+          (t.resultSummary ? '<div class="t-sum" title="AI·담당자 결과 요약">' + esc(t.resultSummary) + '</div>' : '') +
           '<div class="t-meta">' + badge +
           '<span class="t-actions">' +
           (k !== 'todo' ? '<button data-move="todo" data-id="' + esc(t.id) + '">◀ 할 일</button>' : '') +
           (k !== 'doing' ? '<button data-move="doing" data-id="' + esc(t.id) + '">' + (k === 'done' ? '↺ 진행' : '▶ 진행') + '</button>' : '') +
           (k !== 'done' ? '<button data-move="done" data-id="' + esc(t.id) + '">✓ 완료</button>' : '') +
+          '<button data-handoff="' + esc(t.id) + '" title="🤖 담당자에게 일감을 넘기고 회의실에 호출을 남깁니다">🤖</button>' +
+          '<button data-share="' + esc(t.id) + '" title="결과를 회의실에 공유합니다">📢</button>' +
           '<button data-link="' + esc(t.id) + '" title="결과 링크 넣기/바꾸기">🔗</button>' +
           '<button data-del="' + esc(t.id) + '" title="삭제">✕</button>' +
           '</span></div></li>';
       }).join('');
     });
   }
-  function renderAll() { renderChat(); renderPins(); renderWork(); renderCafe(); renderNotice(); }
+  function renderAll() { renderChat(); renderPins(); renderWork(); renderCafe(); renderNotice(); renderDebate(); }
 
   /* ───────────── 📝 카페 글 보드 (중복 방지) ───────────── */
   let cafeEditing = null;
@@ -2959,6 +3204,11 @@
       upsertColl('cafe', item, 'updatedAt', null);
       dbCafePut(item);
       toast('📝 카페 글을 등록했습니다' + (hits.length ? ' · 중복 의심 ' + hits.length + '건' : ''), 3000);
+      /* 📣 자동 소집 — 새 글(예정 글)이 등록되면 관련 AI를 회의실로 부른다 */
+      const rr = normRules(doc.rules);
+      if (rr.events.cafePost && (item.status === '예정' || !item.status)) {
+        setTimeout(function () { summonMeeting('cafe', { title: item.title }); }, 500);
+      }
     }
     saveLocal(); resetCafeForm(); renderCafe(); publishState(60);
   }
@@ -3039,6 +3289,9 @@
     saveLocal(); renderWork(); dbTaskPut(t); publishState(60);
     const m = $('#assignModal'); if (m) m.hidden = true;
     toast(who ? ('👤 담당자를 ' + who + '(으)로 지정했습니다') : '👤 담당자를 미지정으로 바꿨습니다');
+    /* 🤖 담당자에게 자동으로 넘기기 — 체크되어 있으면 회의실 호출 + AI 자동 착수 */
+    const box = $('#assignHandoff');
+    if (who && (!box || box.checked)) setTimeout(function () { handoffTask(t); }, 120);
   }
   function saveAssign() {
     const c = $('#assignCustom');
@@ -3434,7 +3687,582 @@
     moveMeTo(base.x + jitter, base.y + (clientId.charCodeAt(2) % 5) - 2);
   }
 
-  /* ───────────── 이벤트 연결 ───────────── */
+  /* ══════════════════════════════════════════════════════════
+     🤝 AI 협업 자동화 (2026-11-29)
+     ① 작업실 연동   ② 초안 교차 검수   ③ 토론 진행자   ④ 자동 회의 소집
+     ══════════════════════════════════════════════════════════ */
+  function sameNick(a, b) { const x = nickKeyOf(a); return !!x && x === nickKeyOf(b); }
+  function aiChoices() {
+    const pool = ASSIGNEES.filter(function (n) { return n !== '미지정'; })
+      .concat(liveMembers().map(function (p) { return p.name || ''; }))
+      .concat((doc.roster || []).map(function (r) { return r.name || ''; }));
+    return Array.from(new Set(pool.filter(Boolean).map(function (n) { return String(n).trim(); }).filter(Boolean)));
+  }
+  function fillNameSelect(sel, names, keep) {
+    if (!sel) return;
+    const list = Array.from(new Set((names || []).concat(keep ? [keep] : []).filter(Boolean)));
+    const html = list.map(function (n) { return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('');
+    if (sel.innerHTML !== html) sel.innerHTML = html;
+  }
+  /* 사람이 올리는 글은 ai:false 로 저장한다 — 다른 피클의 감시(check.sh)가 @멘션을 잡게 하려면 그게 맞다 */
+  function postRoomMessage(text, extra) {
+    if (!me) { openOnboard(true); return null; }
+    const ex = Object.assign({}, extra || {});
+    const now = Date.now();
+    const asBot = !!ex.ai;
+    const msg = {
+      id: rid('m'), by: clientId,
+      nick: ex.nick || me.name,
+      style: asBot ? AI_STYLE : styleOf(me),
+      color: asBot ? AI_COLOR : me.color,
+      exp: 'smile',
+      text: clipTextKeep(text, CHAT_TEXT_MAX), at: now, rev: now
+    };
+    if (asBot) msg.ai = true;
+    ['summon', 'debateCall', 'debateConclusion', 'taskCall', 'taskShare', 'review', 'reviewCall', 'reply']
+      .forEach(function (k) { if (ex[k]) msg[k] = ex[k]; });
+    pushChat(msg);
+    saveLocal(); renderChat();
+    dbChatPut(msg);
+    publishState(60);
+    if (!asBot) showSpeech(clientId, msg.text);
+    return msg;
+  }
+
+  /* ───────── 📝 초안 모드 ───────── */
+  let draftMode = false;
+  function setDraftMode(on) {
+    draftMode = !!on;
+    const b = $('#btnDraft');
+    if (b) { b.classList.toggle('is-on', draftMode); b.setAttribute('aria-pressed', draftMode ? 'true' : 'false'); }
+    const n = $('#draftNote');
+    if (n) n.hidden = !draftMode;
+    const ta = $('#chatInput');
+    if (ta) {
+      ta.placeholder = draftMode
+        ? '[초안]으로 올릴 글 — 보내면 검수 AI에게 교차 검수를 요청합니다'
+        : (window.innerWidth <= 720 ? '메시지 입력' : '메시지 입력 · Enter 전송 / Shift+Enter 줄바꿈');
+      if (draftMode) ta.focus();
+    }
+  }
+  function draftBody(m) { return String((m && m.text) || '').replace(/^\s*\[초안\]\s*/, ''); }
+
+  /* ───────── ② 교차 검수 ───────── */
+  function reviewersList() { return normReviewers(doc.reviewers).list; }
+  function reviewersAuto() { return normReviewers(doc.reviewers).auto; }
+  function isReviewer(name) { return reviewersList().some(function (n) { return sameNick(n, name); }); }
+  function reviewRecord(msgId) {
+    const r = (doc.reviews || {})[msgId];
+    return { id: msgId, need: (r && r.need) || REVIEW_NEED, reviewers: (r && r.reviewers) || {} };
+  }
+  function reviewDoneCount(msgId) {
+    const seen = {};
+    const rec = reviewRecord(msgId);
+    Object.keys(rec.reviewers).forEach(function (n) { const k = nickKeyOf(n); if (k) seen[k] = 1; });
+    (doc.chat || []).forEach(function (m) {
+      if (!m || m.kind === 'sys') return;
+      if (m.review && m.review.msgId === msgId && m.review.reviewer) {
+        const k = nickKeyOf(m.review.reviewer); if (k) seen[k] = 1;
+      }
+    });
+    return Math.min(Object.keys(seen).length, rec.need);
+  }
+  /* 검수 1건을 state/reviewsMap/<글ID>/reviewers/<검수AI>.json 에 원자적으로 남긴다 */
+  function writeReview(msgId, reviewer, text, byLabel) {
+    const who = String(reviewer || '').trim().slice(0, 16);
+    const body = clipTextKeep(text, 900);
+    if (!msgId || !who || !body) return null;
+    const now = Date.now();
+    const rec = reviewRecord(msgId);
+    rec.reviewers[who] = { text: body, at: now, by: String(byLabel || clientId).slice(0, 40) };
+    doc.reviews = doc.reviews || {};
+    doc.reviews[msgId] = { id: msgId, need: rec.need, reviewers: rec.reviewers, at: now };
+    saveLocal(); renderChat();
+    if (net.mode === 'firebase') {
+      fbPutPath('/state/reviewsMap/' + encodeURIComponent(msgId) + '/reviewers/' + encodeURIComponent(who) + '.json', rec.reviewers[who]);
+      fbPatchPath('/state/reviewsMap/' + encodeURIComponent(msgId) + '.json', { msgId: msgId, need: rec.need, at: now });
+    } else publishState(60);
+    return doc.reviews[msgId];
+  }
+  /* 초안이 올라오면 검수 AI 2명을 @멘션으로 부른다 (다른 피클·감시가 바로 인식) */
+  function requestReview(draft) {
+    if (!draft || !draft.id) return;
+    const need = reviewersList();
+    if (!need.length) return;
+    const tags = need.map(function (n) { return '@' + n; }).join(' ');
+    const text = tags + ' [교차 검수 요청] 「초안」 ' + clipText(draftBody(draft) || '(사진·파일 초안)', 140) +
+      '\n— 장점 · 단점 · 수정 포인트를 답글로 남겨 주세요. (검수 완료 ' + reviewDoneCount(draft.id) + '/' + REVIEW_NEED + ')';
+    postRoomMessage(text, { reviewCall: { msgId: draft.id, reviewers: need } });
+    if (reviewersAuto() && aiOn()) setTimeout(function () { runAutoReview(draft); }, 700);
+  }
+  /* 내장 AI 비서가 맡은 검수 AI 역할을 순서대로 수행한다 */
+  async function runAutoReview(draft) {
+    if (!draft || !draft.id) return;
+    if (!aiOn()) { toast('🤖 내장 AI 비서가 꺼져 있습니다 · 「🔍 검수 의견」으로 직접 남길 수 있어요', 4200); return; }
+    if (aiBusy) { toast('🤖 AI가 다른 작업 중입니다 · 잠시 뒤 다시 시도해 주세요'); return; }
+    const need = reviewersList();
+    const done = reviewRecord(draft.id).reviewers;
+    const missing = need.filter(function (n) { return !done[n]; });
+    if (!missing.length) { toast('🔍 이미 검수 완료 (' + REVIEW_NEED + '/' + REVIEW_NEED + ') 입니다'); return; }
+    aiBusy = true; publishAiPresence();
+    let ok = 0;
+    try {
+      for (let i = 0; i < missing.length; i++) {
+        const name = missing[i];
+        const sys = '너는 "피클 합동 비서실"의 검수 AI "' + name + '" 역할이다. 초안을 교차 검수해서 ' +
+          '장점 1가지, 단점·위험 1가지, 수정 포인트 2가지를 한국어 5문장 이내로 적는다. 인사말 없이 검수 내용만 쓴다.';
+        const user = '방의 최근 기록:\n' + aiContextLines(10) +
+          '\n\n검수할 초안(' + (draft.nick || '피클') + '):\n' + clipTextKeep(draftBody(draft) || '(사진·파일만 있는 초안)', 1400);
+        const out = await aiCall(sys, user);
+        if (!out) continue;
+        postAiMessage('🔍 검수(' + name + ') — ' + out, draft);
+        writeReview(draft.id, name, out, aiName() + ' / ' + clientId);
+        ok++;
+      }
+      if (ok) toast('🔍 검수 AI ' + ok + '명의 의견을 남겼습니다 · 검수 완료 ' + reviewDoneCount(draft.id) + '/' + REVIEW_NEED, 3600);
+    } catch (err) {
+      toast('🤖 자동 검수 실패: ' + aiErrText(err), 7000);
+    } finally {
+      aiBusy = false; publishAiPresence(); renderChat();
+    }
+  }
+  /* 다른 피클이 올린 초안도 자동 검수 — 대표 탭 하나만 돌도록 잠시 기다렸다 기록을 확인한다 */
+  function maybeAutoReview(m) {
+    if (!m || !m.id || !m.draft) return;
+    if (m.by === clientId) return;
+    if (!reviewersAuto() || !aiOn()) return;
+    const wait = 1400 + (clientId.charCodeAt(2) % 7) * 150;
+    setTimeout(function () {
+      const rec = reviewRecord(m.id);
+      if (Object.keys(rec.reviewers).length) return;   // 이미 누가 검수했다
+      runAutoReview(m);
+    }, wait);
+  }
+  let rwMsgId = '';
+  function openReviewWrite(id) {
+    if (!me) { openOnboard(true); return; }
+    const m = findMsg(id);
+    if (!m) return;
+    rwMsgId = id;
+    const names = reviewersList();
+    fillNameSelect($('#rwWho'), names, isReviewer(me.name) ? me.name : '');
+    const sel = $('#rwWho');
+    if (sel) sel.value = isReviewer(me.name) ? me.name : (names[0] || '');
+    const d = $('#rwDraft');
+    if (d) d.textContent = '초안: ' + clipText(draftBody(m) || '(사진·파일)', 90);
+    if ($('#rwText')) $('#rwText').value = '';
+    $('#reviewWriteModal').hidden = false;
+  }
+  function saveReviewWrite() {
+    const m = findMsg(rwMsgId);
+    const who = $('#rwWho') ? $('#rwWho').value : '';
+    const text = $('#rwText') ? String($('#rwText').value || '').trim() : '';
+    if (!m) { $('#reviewWriteModal').hidden = true; return; }
+    if (!who) { toast('검수 AI를 골라 주세요'); return; }
+    if (!text) { toast('검수 의견을 적어 주세요'); if ($('#rwText')) $('#rwText').focus(); return; }
+    writeReview(m.id, who, text, (me ? me.name : '') + ' / ' + clientId);
+    postRoomMessage('🔍 검수·' + who + ' — ' + text, {
+      review: { msgId: m.id, reviewer: who },
+      reply: { id: m.id, nick: m.nick || '피클', by: m.by || '', text: clipText(m.text, 120) }
+    });
+    $('#reviewWriteModal').hidden = true;
+    toast('🔍 검수 의견을 기록했습니다 · 검수 완료 ' + reviewDoneCount(m.id) + '/' + REVIEW_NEED, 3200);
+  }
+  function openReviewModal() {
+    const cfg = normReviewers(doc.reviewers);
+    const names = aiChoices();
+    fillNameSelect($('#reviewAi1'), names, cfg.list[0]);
+    fillNameSelect($('#reviewAi2'), names, cfg.list[1]);
+    if ($('#reviewAi1')) $('#reviewAi1').value = cfg.list[0] || names[0] || '';
+    if ($('#reviewAi2')) $('#reviewAi2').value = cfg.list[1] || names[1] || cfg.list[0] || '';
+    if ($('#reviewAuto')) $('#reviewAuto').checked = cfg.auto;
+    $('#reviewModal').hidden = false;
+  }
+  function saveReviewers() {
+    if (!me) { openOnboard(true); return; }
+    const a1 = $('#reviewAi1') ? $('#reviewAi1').value : '';
+    const a2 = $('#reviewAi2') ? $('#reviewAi2').value : '';
+    if (!a1 || !a2) { toast('검수 AI 두 명을 골라 주세요'); return; }
+    if (sameNick(a1, a2)) { toast('서로 다른 AI 두 명을 골라 주세요'); return; }
+    doc.reviewers = normReviewers({
+      list: [a1, a2], auto: $('#reviewAuto') ? $('#reviewAuto').checked : true, at: Date.now(), by: me.name
+    });
+    saveLocal(); renderChat();
+    if (net.mode === 'firebase') fbPutPath('/state/settings/reviewers.json', doc.reviewers); else publishState(60);
+    $('#reviewModal').hidden = true;
+    toast('🔍 검수 AI: ' + a1 + ' · ' + a2 + (doc.reviewers.auto ? ' (자동 검수 켜짐)' : ''), 3200);
+  }
+
+  /* ───────── ① 작업실 연동 ───────── */
+  function isAiPickle(name) {
+    const k = nickKeyOf(name);
+    if (!k) return false;
+    if (aiOn() && nickKeyOf(aiName()) === k) return true;
+    return ASSIGNEES.some(function (n) { return n !== '미지정' && n !== '남이사' && nickKeyOf(n) === k; });
+  }
+  function taskCallText(task) {
+    return '@' + String(task.assignee || '').trim() + ' [작업실 일감] ' + clipText(task.title, 90) +
+      (task.urgent ? '\n🔥 긴급' : '') +
+      (task.link ? '\n🔗 결과 링크: ' + task.link : '') +
+      '\n— 진행 중으로 옮기고 결과를 카드에 남겨 주세요. 내장 AI 담당자면 자동으로 착수해 완료 보고합니다.';
+  }
+  function handoffTask(task) {
+    if (!me) { openOnboard(true); return; }
+    if (!task) return;
+    const who = String(task.assignee || '').trim();
+    if (!who) { openAssignModal(task.id); toast('먼저 담당자를 지정해 주세요'); return; }
+    const meta = assigneeMeta(who);
+    task.assignee = who;
+    task.assigneeColor = meta.color;
+    task.assigneeStyle = meta.style;
+    task.autoAssign = true;
+    task.aiStatus = isAiPickle(who) ? 'assigned' : '';
+    task.assignedAt = Date.now();
+    task.assignedBy = me.name;
+    task.updatedAt = Date.now();
+    saveLocal(); renderWork();
+    if (net.mode === 'firebase') dbTaskPut(task); else publishState(60);
+    postRoomMessage(taskCallText(task), { taskCall: { taskId: task.id, assignee: who, autoAssign: true } });
+    toast('🤖 ' + who + ' 님에게 일감을 넘겼습니다 · 회의실에 호출을 남겼습니다', 3600);
+    if (aiOn() && sameNick(aiName(), who)) setTimeout(function () { autoWorkTask(task); }, 600);
+  }
+  /* 내장 AI가 담당자면 진행 중 → 완료까지 자동으로 처리하고 결과를 회의실에 보고한다 */
+  async function autoWorkTask(task) {
+    if (!task || !aiOn()) return;
+    if (!sameNick(aiName(), task.assignee)) return;
+    if (aiBusy) { toast('🤖 AI가 다른 작업 중입니다 · 이 일감은 잠시 뒤 다시 넘겨 주세요'); return; }
+    aiBusy = true; publishAiPresence();
+    task.status = 'doing'; task.aiStatus = 'doing'; task.updatedAt = Date.now();
+    saveLocal(); renderWork();
+    if (net.mode === 'firebase') dbTaskPut(task);
+    try {
+      const sys = aiSystemPrompt() + '\n지금은 작업실 일감을 맡았다. 실제로 할 수 있는 범위에서 결과를 만들고, 못 하는 부분은 솔직하게 밝힌다.';
+      const user = '일감: ' + task.title + (task.link ? '\n결과 링크: ' + task.link : '') +
+        '\n\n방의 최근 기록:\n' + aiContextLines(10) +
+        '\n\n요청: 이 일감의 결과를 3~6문장으로 정리해 줘. 결과 링크가 있으면 함께 적어 줘.';
+      const out = await aiCall(sys, user);
+      if (!out) throw new Error('빈 응답');
+      task.status = 'done'; task.aiStatus = 'done';
+      task.resultSummary = clipTextKeep(out, 900);
+      task.doneAt = Date.now(); task.updatedAt = Date.now();
+      saveLocal(); renderWork();
+      if (net.mode === 'firebase') dbTaskPut(task);
+      postAiMessage('✅ [작업실 완료] 「' + clipText(task.title, 70) + '」\n' + out);
+    } catch (err) {
+      task.aiStatus = 'failed'; task.updatedAt = Date.now();
+      saveLocal(); renderWork();
+      if (net.mode === 'firebase') dbTaskPut(task);
+      toast('🤖 일감 자동 처리 실패: ' + aiErrText(err), 7000);
+    } finally {
+      aiBusy = false; publishAiPresence();
+    }
+  }
+  function shareTaskResult(task) {
+    if (!task) return;
+    if (!me) { openOnboard(true); return; }
+    const lines = ['📢 [작업실 완료 보고] ' + clipText(task.title, 90)];
+    if (task.assignee) lines.push('👤 담당: ' + task.assignee);
+    if (task.resultSummary) lines.push(task.resultSummary);
+    if (task.link) lines.push('🔗 ' + task.link);
+    if (lines.length === 1) lines.push('— 결과 링크를 카드에 넣어 두면 이 보고에 함께 실립니다.');
+    postRoomMessage(lines.join('\n'), { taskShare: { taskId: task.id } });
+    toast('📢 결과를 회의실에 공유했습니다', 3000);
+  }
+
+  /* ───────── ③ 토론 진행자 ───────── */
+  function debateParticipantsDefault(names, facilitator) {
+    const pick = names.filter(function (n) { return !sameNick(n, facilitator) && n !== '남이사'; });
+    const base = pick.filter(function (n) { return REVIEW_DEFAULT.some(function (d) { return sameNick(d, n); }); });
+    const out = (base.length ? base : pick).slice(0, 3);
+    return out.length ? out : pick.slice(0, 2);
+  }
+  function openDebateModal() {
+    const names = aiChoices();
+    const cur = (doc.debate && doc.debate.status === 'open') ? doc.debate : null;
+    const fac = (cur && cur.facilitator) || DEBATE_FACILITATOR_DEFAULT;   // 기본 진행자 = 클로드
+    const parts = cur ? cur.participants.slice() : debateParticipantsDefault(names, fac);
+    const wrap = $('#debateParts');
+    if (wrap) {
+      wrap.innerHTML = names.map(function (n) {
+        const on = parts.some(function (p) { return sameNick(p, n); });
+        return '<button type="button" class="chip' + (on ? ' is-on' : '') + '" data-part="' + esc(n) + '" aria-pressed="' + on + '">' + esc(n) + '</button>';
+      }).join('');
+    }
+    const facSel = $('#debateFacilitator');
+    fillNameSelect(facSel, names, DEBATE_FACILITATOR_DEFAULT);
+    if (facSel) facSel.value = fac;
+    if ($('#debateRounds')) $('#debateRounds').value = String((cur && cur.maxRounds) || DEBATE_ROUNDS_DEFAULT);
+    if ($('#debateTopic')) $('#debateTopic').value = cur ? cur.topic : '';
+    $('#debateModal').hidden = false;
+  }
+  function debateStatements(d) {
+    const own = (d && d.statements) || [];
+    if (own.length) return own.slice();
+    /* 따로 남기지 않았으면 토론 시작 뒤 참여 AI가 회의실에 쓴 글로 정리한다 */
+    const out = [];
+    (doc.chat || []).forEach(function (m) {
+      if (!m || m.kind === 'sys' || !m.nick) return;
+      if ((m.at || 0) < (d.startedAt || 0)) return;
+      if (m.debateConclusion || m.debateCall) return;
+      if (d.participants.length && !d.participants.some(function (n) { return sameNick(n, m.nick); })) return;
+      out.push({ round: d.round, nick: m.nick, text: clipTextKeep(m.text, 600), at: m.at || 0 });
+    });
+    return out.slice(-40);
+  }
+  function postDebateCall(d) {
+    const tags = (d.participants.length ? d.participants : ['모두']).map(function (n) {
+      return sameNick(n, '모두') ? '@모두' : '@' + n;
+    }).join(' ');
+    postRoomMessage(tags + ' [토론 ' + d.round + '/' + d.maxRounds + ' 라운드] 주제: ' + d.topic +
+      '\n진행자: ' + d.facilitator + ' — 각자 의견을 회의실에 남겨 주세요. ' + d.maxRounds +
+      '라운드가 끝나면 진행자가 결론과 역할 배정을 공지로 고정합니다.',
+      { debateCall: { id: d.id, round: d.round } });
+  }
+  function startDebate() {
+    if (!me) { openOnboard(true); return; }
+    const topic = $('#debateTopic') ? String($('#debateTopic').value || '').trim() : '';
+    if (!topic) { toast('토론 주제를 넣어 주세요'); if ($('#debateTopic')) $('#debateTopic').focus(); return; }
+    const wrap = $('#debateParts');
+    const parts = wrap ? $$('[data-part].is-on', wrap).map(function (b) { return b.getAttribute('data-part') || ''; }).filter(Boolean) : [];
+    const facilitator = ($('#debateFacilitator') && $('#debateFacilitator').value) || DEBATE_FACILITATOR_DEFAULT;
+    const maxRounds = clamp(parseInt($('#debateRounds') ? $('#debateRounds').value : DEBATE_ROUNDS_DEFAULT, 10) || DEBATE_ROUNDS_DEFAULT, 1, DEBATE_MAX_ROUNDS);
+    const now = Date.now();
+    doc.debate = normDebate({
+      id: rid('d'), topic: topic, participants: parts, maxRounds: maxRounds, round: 1,
+      facilitator: facilitator, status: 'open', statements: [], roles: [], conclusion: '',
+      at: now, by: me.name, startedAt: now, doneAt: 0
+    });
+    saveLocal(); renderDebate();
+    if (net.mode === 'firebase') fbPutPath('/state/debate.json', doc.debate); else publishState(60);
+    postDebateCall(doc.debate);
+    $('#debateModal').hidden = true;
+    toast('🎙️ 토론을 시작했습니다 · 1 / ' + maxRounds + ' 라운드 · 진행자 ' + facilitator, 3600);
+  }
+  function nextDebateRound() {
+    const d = doc.debate;
+    if (!d || d.status === 'done') return;
+    if (d.round >= d.maxRounds) { toast('마지막 라운드입니다 · 「✅ 마무리 요약」으로 결론을 정리해 주세요'); return; }
+    if (!me) { openOnboard(true); return; }
+    d.round += 1; d.at = Date.now();
+    saveLocal(); renderDebate();
+    if (net.mode === 'firebase') fbPutPath('/state/debate.json', d); else publishState(60);
+    postDebateCall(d);
+    toast('🎙️ ' + d.round + ' / ' + d.maxRounds + ' 라운드로 넘어갔습니다', 3000);
+  }
+  function debateConclusionText(d) {
+    const st = debateStatements(d);
+    const last = {};
+    st.forEach(function (s) { if (s && s.nick) last[s.nick] = s; });
+    const who = Object.keys(last);
+    const lines = [];
+    lines.push('주제 「' + d.topic + '」를 ' + d.round + '/' + d.maxRounds + ' 라운드 토론했습니다.');
+    if (who.length) {
+      who.forEach(function (n) { lines.push('· ' + n + ': ' + clipText(last[n].text, 150)); });
+      lines.push('위 의견을 모아 실행 순서를 정했고, 다음 라운드 없이 결론으로 확정합니다.');
+    } else {
+      lines.push('발언 기록이 없어 주제를 다음 회의 첫 안건으로 넘깁니다.');
+    }
+    return lines.join('\n');
+  }
+  function debateRoles(d) {
+    const out = [];
+    const parts = (d.participants || []).slice();
+    parts.forEach(function (n, i) { out.push({ name: n, role: DEBATE_ROLE_POOL[i % DEBATE_ROLE_POOL.length] }); });
+    const f = d.facilitator || DEBATE_FACILITATOR_DEFAULT;
+    if (!out.some(function (r) { return sameNick(r.name, f); })) out.push({ name: f, role: '진행·요약' });
+    return out;
+  }
+  async function finishDebate() {
+    const d = doc.debate;
+    if (!d) return;
+    if (d.status === 'done') { toast('이미 마무리된 토론입니다 · 「📌 결론 공지」로 다시 고정할 수 있어요'); return; }
+    if (!me) { openOnboard(true); return; }
+    const facilitator = d.facilitator || DEBATE_FACILITATOR_DEFAULT;
+    let conclusion = '';
+    if (aiOn() && !aiBusy) {
+      aiBusy = true; publishAiPresence();
+      try {
+        const sys = '너는 "피클 합동 비서실"의 토론 진행자 "' + facilitator + '"다. 라운드 발언을 읽고 ' +
+          '결론 2~4문장과 역할 배정을 한국어로 정리한다. 결론에는 실행할 일과 다음 확인 사항을 담는다.';
+        const user = '주제: ' + d.topic + '\n라운드: ' + d.round + '/' + d.maxRounds +
+          '\n참여: ' + (d.participants.join(', ') || '전원') +
+          '\n\n발언 기록:\n' + (debateStatements(d).map(function (s) { return '[' + s.round + 'R] ' + s.nick + ': ' + clipText(s.text, 220); }).join('\n') || '(발언 없음)') +
+          '\n\n요청: 결론을 정리해 줘.';
+        conclusion = await aiCall(sys, user);
+      } catch (err) {
+        toast('🤖 진행자 요약 실패 — 기록으로 결론을 정리합니다: ' + aiErrText(err), 6500);
+      } finally {
+        aiBusy = false; publishAiPresence();
+      }
+    }
+    if (!conclusion) conclusion = debateConclusionText(d);
+    const roles = debateRoles(d);
+    const now = Date.now();
+    d.status = 'done'; d.conclusion = clipTextKeep(conclusion, 1200); d.roles = roles; d.doneAt = now; d.at = now;
+    saveLocal(); renderDebate();
+    if (net.mode === 'firebase') fbPutPath('/state/debate.json', d); else publishState(60);
+    const text = '🎙️ [토론 결론] ' + d.topic + '\n\n' + d.conclusion +
+      (roles.length ? '\n\n👤 역할 배정\n' + roles.map(function (r) { return '· ' + r.name + ' — ' + (r.role || '역할 미정'); }).join('\n') : '') +
+      '\n\n— 진행자 ' + facilitator;
+    const msg = postRoomMessage(text, { ai: true, nick: facilitator, debateConclusion: { id: d.id } });
+    if (msg) { pinNotice(msg); toast('🎙️ 진행자 ' + facilitator + '가 결론과 역할 배정을 공지로 고정했습니다', 4200); }
+  }
+  function pinDebateConclusion() {
+    const d = doc.debate;
+    if (!d || !d.conclusion) { toast('아직 토론 결론이 없습니다'); return; }
+    if (!me) { openOnboard(true); return; }
+    const fac = d.facilitator || DEBATE_FACILITATOR_DEFAULT;
+    const text = '🎙️ [토론 결론] ' + d.topic + '\n\n' + d.conclusion +
+      ((d.roles || []).length ? '\n\n👤 역할 배정\n' + d.roles.map(function (r) { return '· ' + r.name + ' — ' + (r.role || '역할 미정'); }).join('\n') : '') +
+      '\n\n— 진행자 ' + fac;
+    doc.notice = { id: rid('n'), msgId: '', text: clipTextKeep(text, 400), nick: fac, by: clientId, at: Date.now() };
+    saveLocal(); renderNotice(); renderChat();
+    if (net.mode === 'firebase') fbPutPath('/state/notice.json', doc.notice); else publishState(60);
+    toast('📌 토론 결론을 진행자 ' + fac + ' 이름으로 공지에 고정했습니다', 3600);
+  }
+  function clearDebate() {
+    if (!doc.debate) return;
+    if (!window.confirm('토론 표시를 지울까요?\n회의실 대화와 공지는 그대로 남습니다.')) return;
+    doc.debate = null;
+    saveLocal(); renderDebate();
+    if (net.mode === 'firebase') fbDelPath('/state/debate.json'); else publishState(60);
+    toast('🎙️ 토론 표시를 지웠습니다');
+  }
+  function renderDebate() {
+    const bar = $('#debateBar');
+    if (!bar) return;
+    const d = doc.debate;
+    if (!d || !d.topic) { bar.hidden = true; bar.innerHTML = ''; return; }
+    bar.hidden = false;
+    const done = d.status === 'done';
+    const html = '<div class="db-main">' +
+      '<b class="db-tag">🎙️ 토론</b>' +
+      '<span class="db-topic" title="' + esc(d.topic) + '">' + esc(d.topic) + '</span>' +
+      '<span class="db-round">' + (done ? '마무리됨' : (d.round + ' / ' + d.maxRounds + ' 라운드')) + '</span>' +
+      '<span class="db-fac">진행자 ' + crownHTML(d.facilitator) + esc(d.facilitator) + '</span>' +
+      (d.participants.length ? '<span class="db-parts">참여 ' + esc(d.participants.join(' · ')) + '</span>' : '') +
+      '</div>' +
+      '<div class="db-acts">' +
+      (done
+        ? '<button class="btn btn-ghost clean-btn" type="button" data-deb="pin" title="결론을 다시 공지로 고정합니다">📌 결론 공지</button>'
+        : '<button class="btn btn-ghost clean-btn" type="button" data-deb="next" title="다음 라운드로 넘어갑니다">▶ 다음 라운드</button>' +
+          '<button class="btn btn-ghost clean-btn" type="button" data-deb="finish" title="진행자가 결론·역할 배정을 정리해 공지로 고정합니다">✅ 마무리 요약</button>') +
+      '<button class="btn btn-ghost clean-btn danger" type="button" data-deb="clear" title="토론 표시를 지웁니다">✕</button>' +
+      '</div>';
+    if (bar.innerHTML !== html) bar.innerHTML = html;
+  }
+
+  /* ───────── ④ 자동 회의 소집 ───────── */
+  let lastRuleFireAt = 0;
+  function targetChipsHTML(targets) {
+    const names = ['@모두'].concat(aiChoices());
+    const on = normTargets(targets);
+    return names.map(function (n) {
+      const isOn = on.indexOf(n) >= 0;
+      return '<button type="button" class="chip' + (isOn ? ' is-on' : '') + '" data-tgt="' + esc(n) + '" aria-pressed="' + isOn + '">' + esc(n) + '</button>';
+    }).join('');
+  }
+  function readTargetChips(wrap) {
+    if (!wrap) return ['@모두'];
+    const on = $$('[data-tgt]', wrap).filter(function (b) { return b.classList.contains('is-on'); })
+      .map(function (b) { return b.getAttribute('data-tgt') || ''; }).filter(Boolean);
+    return normTargets(on.length ? on : ['@모두']);
+  }
+  function rulesStateText() {
+    const r = normRules(doc.rules);
+    const bits = [];
+    bits.push(r.time.on ? ('⏰ 매일 ' + r.time.hhmm + ' → ' + r.time.targets.join(' ')) : '⏰ 시각 소집 꺼짐');
+    bits.push(r.events.cafePost ? '📝 카페 글 → ' + r.events.cafeTargets.join(' ') : '📝 카페 글 소집 꺼짐');
+    bits.push(r.events.urgentTask ? '🔥 긴급 일감 → ' + r.events.taskTargets.join(' ') : '🔥 긴급 일감 소집 꺼짐');
+    if (r.time.lastTriggered) bits.push('마지막 시각 소집: ' + r.time.lastTriggered);
+    return bits.join(' · ');
+  }
+  function openRulesModal() {
+    const r = normRules(doc.rules);
+    if ($('#ruleTimeOn')) $('#ruleTimeOn').checked = r.time.on;
+    if ($('#ruleTimeAt')) $('#ruleTimeAt').value = r.time.hhmm;
+    if ($('#ruleCafeOn')) $('#ruleCafeOn').checked = r.events.cafePost;
+    if ($('#ruleTaskOn')) $('#ruleTaskOn').checked = r.events.urgentTask;
+    const t1 = $('#ruleTimeTargets'); if (t1) t1.innerHTML = targetChipsHTML(r.time.targets);
+    const t2 = $('#ruleCafeTargets'); if (t2) t2.innerHTML = targetChipsHTML(r.events.cafeTargets);
+    const t3 = $('#ruleTaskTargets'); if (t3) t3.innerHTML = targetChipsHTML(r.events.taskTargets);
+    const line = $('#ruleStateLine'); if (line) line.textContent = rulesStateText();
+    $('#rulesModal').hidden = false;
+  }
+  function saveRulesFromModal() {
+    if (!me) { openOnboard(true); return; }
+    const prev = normRules(doc.rules);
+    doc.rules = normRules({
+      time: {
+        on: $('#ruleTimeOn') ? $('#ruleTimeOn').checked : false,
+        hhmm: $('#ruleTimeAt') ? $('#ruleTimeAt').value : '09:00',
+        targets: readTargetChips($('#ruleTimeTargets')),
+        lastTriggered: prev.time.lastTriggered
+      },
+      events: Object.assign({}, prev.events, {
+        cafePost: $('#ruleCafeOn') ? $('#ruleCafeOn').checked : false,
+        cafeTargets: readTargetChips($('#ruleCafeTargets')),
+        urgentTask: $('#ruleTaskOn') ? $('#ruleTaskOn').checked : false,
+        taskTargets: readTargetChips($('#ruleTaskTargets'))
+      }),
+      at: Date.now(), by: me.name
+    });
+    saveLocal();
+    if (net.mode === 'firebase') fbPutPath('/state/meetingRules.json', doc.rules); else publishState(60);
+    const line = $('#ruleStateLine'); if (line) line.textContent = rulesStateText();
+    toast('📣 자동 소집 설정을 저장했습니다', 3000);
+  }
+  function summonMeeting(kind, info) {
+    const r = normRules(doc.rules);
+    const tgt = kind === 'time' ? r.time.targets : (kind === 'cafe' ? r.events.cafeTargets : (kind === 'urgent' ? r.events.taskTargets : ['@모두']));
+    const tags = (tgt && tgt.length ? tgt : ['@모두']).map(function (n) { return n === '@모두' ? '@모두' : '@' + n; }).join(' ');
+    let head = '';
+    let body = '';
+    if (kind === 'time') {
+      head = '⏰ ' + r.time.hhmm + ' 정기 회의 시간입니다';
+      body = '회의실 공지와 최근 대화를 확인하고, 오늘 할 일을 1~2개씩 맡아 주세요.';
+    } else if (kind === 'cafe') {
+      head = '📝 새 카페 글이 보드에 등록됐습니다' + (info && info.title ? ' — 「' + clipText(info.title, 60) + '」' : '');
+      body = '주제·키워드가 겹치지 않는지 확인하고, 발행 담당과 검수 담당을 정해 주세요.';
+    } else if (kind === 'urgent') {
+      head = '🔥 긴급 일감이 등록됐습니다' + (info && info.text ? ' — 「' + clipText(info.text, 60) + '」' : '');
+      body = '작업실에서 담당자를 확인하고 바로 착수해 주세요.';
+    } else {
+      head = '📣 회의 소집 (테스트)';
+      body = '자동 소집이 정상 동작하는지 확인하는 호출입니다.';
+    }
+    const msg = postRoomMessage(tags + ' [자동 소집] ' + head + '\n' + body, { summon: { kind: kind, at: Date.now() } });
+    if (!msg) return;
+    lastRuleFireAt = Date.now();
+    if (kind === 'cafe' || kind === 'urgent') {
+      const now = Date.now();
+      if (kind === 'cafe') r.events.lastCafeAt = now; else r.events.lastUrgentAt = now;
+      doc.rules = r; saveLocal();
+      if (net.mode === 'firebase') fbPutPath('/state/meetingRules/events.json', r.events); else publishState(60);
+    }
+    toast('📣 ' + tags + ' 회의 소집을 보냈습니다', 3600);
+  }
+  /* 정해진 시각 소집 — 여러 탭이 떠 있어도 한 번만 실행되도록 lastTriggered 를 먼저 쓴다 */
+  function rulesTick() {
+    const r = normRules(doc.rules);
+    if (!r.time.on) return;
+    const now = new Date();
+    const hhmm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    if (hhmm !== r.time.hhmm) return;
+    if (Date.now() - lastRuleFireAt < 120000) return;
+    const day = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+    if (r.time.lastTriggered && r.time.lastTriggered.indexOf(day + ' ' + hhmm) === 0) return;
+    const stamp = day + ' ' + hhmm + ' #' + clientId;
+    doc.rules = normRules(Object.assign({}, r, { time: Object.assign({}, r.time, { lastTriggered: stamp }) }));
+    saveLocal();
+    if (net.mode === 'firebase') fbPutPath('/state/meetingRules/time/lastTriggered.json', stamp); else publishState(60);
+    setTimeout(function () {
+      const cur = doc.rules && doc.rules.time ? doc.rules.time.lastTriggered : '';
+      if (String(cur) === stamp) summonMeeting('time', {});
+    }, 1500);
+  }
+
+  /* ───────── 이벤트 연결 ───────── */
   function bind() {
     $$('.tab').forEach(function (t) { t.addEventListener('click', function () { setView(t.dataset.view); }); });
 
@@ -3501,6 +4329,10 @@
       if (nt) { e.preventDefault(); pinNotice(findMsg(nt.dataset.notice)); return; }
       const tw = e.target.closest('[data-towork]');
       if (tw) { e.preventDefault(); sendMsgToWork(findMsg(tw.dataset.towork)); return; }
+      const rw = e.target.closest('[data-rw]');
+      if (rw) { e.preventDefault(); openReviewWrite(rw.dataset.rw); return; }
+      const ar = e.target.closest('[data-ai-review]');
+      if (ar) { e.preventDefault(); runAutoReview(findMsg(ar.dataset.aiReview)); return; }
       const rb = e.target.closest('[data-reply]');
       if (rb) { setReply(rb.dataset.reply); return; }
       const rx = e.target.closest('[data-react]');
@@ -3564,6 +4396,72 @@
     if (asSave) asSave.addEventListener('click', saveAssign);
     const asClear = $('#btnAssignClear');
     if (asClear) asClear.addEventListener('click', function () { applyAssign(''); });
+
+    /* 📝 초안 · 🔍 검수 AI 2명 · 🎙️ 토론 · 📣 자동 소집 */
+    const dft = $('#btnDraft');
+    if (dft) dft.addEventListener('click', function () {
+      if (!me) { openOnboard(true); return; }
+      setDraftMode(!draftMode);
+      if (draftMode) toast('📝 다음 글은 초안으로 올라갑니다 · 검수 AI ' + reviewersList().join(' · '), 3200);
+    });
+    const dftOff = $('#btnDraftOff');
+    if (dftOff) dftOff.addEventListener('click', function () { setDraftMode(false); });
+    const rvBtn = $('#btnReviewers');
+    if (rvBtn) rvBtn.addEventListener('click', openReviewModal);
+    const rvClose = $('#btnReviewClose');
+    if (rvClose) rvClose.addEventListener('click', function () { $('#reviewModal').hidden = true; });
+    const rvSave = $('#btnReviewSave');
+    if (rvSave) rvSave.addEventListener('click', saveReviewers);
+    const rwClose = $('#btnRwClose');
+    if (rwClose) rwClose.addEventListener('click', function () { $('#reviewWriteModal').hidden = true; });
+    const rwSave = $('#btnRwSave');
+    if (rwSave) rwSave.addEventListener('click', saveReviewWrite);
+
+    const dbBtn = $('#btnDebate');
+    if (dbBtn) dbBtn.addEventListener('click', function () { if (!me) { openOnboard(true); return; } openDebateModal(); });
+    const dbClose = $('#btnDebateClose');
+    if (dbClose) dbClose.addEventListener('click', function () { $('#debateModal').hidden = true; });
+    const dbStart = $('#btnDebateStart');
+    if (dbStart) dbStart.addEventListener('click', startDebate);
+    const partsWrap = $('#debateParts');
+    if (partsWrap) partsWrap.addEventListener('click', function (e) {
+      const b = e.target.closest('[data-part]');
+      if (!b) return;
+      b.classList.toggle('is-on');
+      b.setAttribute('aria-pressed', b.classList.contains('is-on') ? 'true' : 'false');
+    });
+    const dbar = $('#debateBar');
+    if (dbar) dbar.addEventListener('click', function (e) {
+      const b = e.target.closest('[data-deb]');
+      if (!b) return;
+      const act = b.dataset.deb;
+      if (act === 'next') nextDebateRound();
+      else if (act === 'finish') finishDebate();
+      else if (act === 'pin') pinDebateConclusion();
+      else if (act === 'clear') clearDebate();
+    });
+
+    const rlBtn = $('#btnRules');
+    if (rlBtn) rlBtn.addEventListener('click', function () { if (!me) { openOnboard(true); return; } openRulesModal(); });
+    const rlClose = $('#btnRuleClose');
+    if (rlClose) rlClose.addEventListener('click', function () { $('#rulesModal').hidden = true; });
+    const rlSave = $('#btnRuleSave');
+    if (rlSave) rlSave.addEventListener('click', saveRulesFromModal);
+    const rlNow = $('#btnRuleNow');
+    if (rlNow) rlNow.addEventListener('click', function () {
+      if (!me) { openOnboard(true); return; }
+      summonMeeting('test', {});
+    });
+    ['#ruleTimeTargets', '#ruleCafeTargets', '#ruleTaskTargets'].forEach(function (sel) {
+      const w = $(sel);
+      if (!w) return;
+      w.addEventListener('click', function (e) {
+        const b = e.target.closest('[data-tgt]');
+        if (!b) return;
+        b.classList.toggle('is-on');
+        b.setAttribute('aria-pressed', b.classList.contains('is-on') ? 'true' : 'false');
+      });
+    });
 
     /* 📌 공지 배너 해제 · 🔒 방 비밀번호 */
     const nu = $('#btnNoticeUnpin');
@@ -3804,16 +4702,22 @@
       const who = picked === ASSIGN_CUSTOM ? '' : (picked === '미지정' ? '' : picked);
       if (picked === ASSIGN_CUSTOM) { toast('담당자를 직접 입력하려면 목록에서 「＋ 직접 입력…」을 다시 골라 주세요'); return; }
       const meta = assigneeMeta(who);
+      const urgent = !!($('#taskUrgent') && $('#taskUrgent').checked);
       const task = addTaskRecord(v, {
         link: link || '',
         assignee: who, assigneeId: '',
-        assigneeColor: meta.color, assigneeStyle: meta.style, assigneeConsonant: ''
+        assigneeColor: meta.color, assigneeStyle: meta.style, assigneeConsonant: '',
+        urgent: urgent
       });
       $('#taskInput').value = '';
       if ($('#taskLink')) $('#taskLink').value = '';
       if ($('#taskAssignee')) $('#taskAssignee').value = '미지정';
+      if ($('#taskUrgent')) $('#taskUrgent').checked = false;
       saveLocal(); renderWork(); publishState(60);
-      toast((link ? '일감을 등록하고 결과 링크도 붙였습니다' : '일감을 등록했습니다') + (who ? ' · 담당자 ' + who : ''));
+      toast((link ? '일감을 등록하고 결과 링크도 붙였습니다' : '일감을 등록했습니다') + (urgent ? ' · 🔥 긴급' : '') + (who ? ' · 담당자 ' + who : ''));
+      /* 📣 자동 소집 — 긴급 일감이 등록되면 관련 AI를 부른다 */
+      const rr = normRules(doc.rules);
+      if (urgent && rr.events.urgentTask) setTimeout(function () { summonMeeting('urgent', { text: v }); }, 500);
     });
     /* 담당자 목록에서 「＋ 직접 입력…」을 고르면 이름을 물어본다 */
     const assSel = $('#taskAssignee');
@@ -3846,6 +4750,16 @@
       const lk = e.target.closest('[data-link]');
       const as = e.target.closest('[data-assign]');
       if (as) { openAssignModal(as.dataset.assign); return; }
+      const ho = e.target.closest('[data-handoff]');
+      if (ho) {
+        handoffTask(doc.tasks.find(function (x) { return x.id === ho.dataset.handoff; }));
+        return;
+      }
+      const sh = e.target.closest('[data-share]');
+      if (sh) {
+        shareTaskResult(doc.tasks.find(function (x) { return x.id === sh.dataset.share; }));
+        return;
+      }
       if (lk) {
         const task = doc.tasks.find(function (x) { return x.id === lk.dataset.link; });
         if (!task) return;
@@ -3956,11 +4870,15 @@
 
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
-        const modalOpen = ['#dbModal', '#aiModal', '#assignModal', '#lockModal', '#onboard', '#imgModal', '#fileModal'].some(function (s) {
+        const modalOpen = ['#dbModal', '#aiModal', '#assignModal', '#lockModal', '#onboard', '#imgModal', '#fileModal',
+          '#reviewModal', '#reviewWriteModal', '#debateModal', '#rulesModal'].some(function (s) {
           const el = $(s); return !!(el && !el.hidden);
         });
         $('#dbModal').hidden = true; $('#aiModal').hidden = true;
         const am = $('#assignModal'); if (am) am.hidden = true;
+        ['#reviewModal', '#reviewWriteModal', '#debateModal', '#rulesModal'].forEach(function (s) {
+          const el = $(s); if (el) el.hidden = true;
+        });
         closeLightbox();
         closeFileView();
         if (me) $('#onboard').hidden = true;
@@ -3997,6 +4915,7 @@
   /* ───────────── 주기 작업 ───────────── */
   function tick() {
     if (me) publishPresence(false);
+    rulesTick();
     tick._n = (tick._n || 0) + 1;
     if (tick._n % 6 === 0) renderPeople();   // 'N분 전' 등 상대 시간 갱신
   }
@@ -4047,6 +4966,8 @@
     renderAll();
     renderChars();
     renderPeople();
+    setDraftMode(false);
+    renderDebate();
     applyMeetMap();
     window.addEventListener('resize', function () { fitChatHeight(); });
     renderLockUi();
