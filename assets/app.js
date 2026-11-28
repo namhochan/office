@@ -595,32 +595,45 @@
     const arr = doc[coll];
     const i = arr.findIndex(function (x) { return x.id === item.id; });
     if (i >= 0) {
-      if (verKey && (item[verKey] || 0) < (arr[i][verKey] || 0)) return;
-      arr[i] = Object.assign({}, arr[i], item);
+      if (verKey && (item[verKey] || 0) < (arr[i][verKey] || 0)) return false;
+      const merged = Object.assign({}, arr[i], item);
+      if (JSON.stringify(merged) === JSON.stringify(arr[i])) return false;
+      arr[i] = merged;
     } else arr.push(item);
     if (sortKey) arr.sort(function (a, b) { return (a[sortKey] || 0) - (b[sortKey] || 0); });
     if (coll === 'chat' && arr.length > CHAT_MAX) doc.chat = arr.slice(-CHAT_MAX);
+    return true;
   }
   function applyDbDelta(seg, data) {
     const a = seg[0], b = seg[1], c = seg[2];
     if (!a) return;
+    /* 화면을 통째로 다시 그리면 읽던 글이 접히거나 선택이 풀린다.
+       들어온 경로에 따라 다시 그릴 부분만 고른다. */
+    let board = false;     // 회의실·작업실
+    let people = false;    // 오피스 맵·접속자
+    let lock = false;
     if (a === 'chatMap') {
       if (!b) return;
-      if (!data || typeof data !== 'object') { doc.chat = doc.chat.filter(function (m) { return m.id !== b; }); }
-      else if (delIdSet().has(b)) return;   // 지운 글은 되살리지 않는다
+      if (!data || typeof data !== 'object') {
+        const before = doc.chat.length;
+        doc.chat = doc.chat.filter(function (m) { return m.id !== b; });
+        board = doc.chat.length !== before;
+      } else if (delIdSet().has(b)) return;   // 지운 글은 되살리지 않는다
       else {
         const m = Object.assign({ id: b }, data);
-        upsertColl('chat', m, 'rev', 'at');
+        board = upsertColl('chat', m, 'rev', 'at');
         seenChat.add(String(m.id));
       }
     } else if (a === 'pinsMap' || a === 'tasksMap') {
       const coll = a === 'pinsMap' ? 'pins' : 'tasks';
       if (!b) return;
       if (!data || typeof data !== 'object') {
+        const before = doc[coll].length;
         doc[coll] = doc[coll].filter(function (x) { return x.id !== b; });
+        board = doc[coll].length !== before;
       } else {
         const gone = (doc.del && doc.del[coll] ? doc.del[coll] : []).some(function (x) { return x && x.id === b; });
-        if (!gone) upsertColl(coll, Object.assign({ id: b }, data), a === 'tasksMap' ? 'updatedAt' : 'at', a === 'pinsMap' ? 'at' : null);
+        if (!gone) board = upsertColl(coll, Object.assign({ id: b }, data), a === 'tasksMap' ? 'updatedAt' : 'at', a === 'pinsMap' ? 'at' : null);
       }
     } else if (a === 'rosterMap') {
       if (!b) return;
@@ -631,30 +644,38 @@
         const rec = Object.assign({ key: b }, data);
         if (rec.id) { roster.set(rec.id, rec); touchRoster(rec); }
       }
+      people = true;
     } else if (a === 'del') {
       if (b && c) addTombstone(b, c, data && data.at);
       else if (b && data && typeof data === 'object') {
         Object.keys(data).forEach(function (id) { addTombstone(b, id, data[id] && data[id].at); });
       }
+      board = true;
     } else if (a === 'chat' || a === 'pins' || a === 'tasks' || a === 'roster') {
       /* 구버전 피클이 배열 전체를 다시 쓴 경우 — 있는 항목만 합치고 지우지는 않는다 */
       if (Array.isArray(data)) {
         data.forEach(function (v) {
           if (!v || typeof v !== 'object' || !v.id) return;
-          if (a === 'roster') { roster.set(v.id, v); touchRoster(v); return; }
+          if (a === 'roster') { roster.set(v.id, v); touchRoster(v); people = true; return; }
           if (a === 'chat' && delIdSet().has(String(v.id))) return;
-          upsertColl(a, v, a === 'chat' ? 'rev' : a === 'tasks' ? 'updatedAt' : 'at', a === 'pins' ? 'at' : (a === 'chat' ? 'at' : null));
+          if (upsertColl(a, v, a === 'chat' ? 'rev' : a === 'tasks' ? 'updatedAt' : 'at', a === 'pins' ? 'at' : (a === 'chat' ? 'at' : null))) board = true;
         });
       }
     } else if (a === 'notice') {
+      const before = JSON.stringify(doc.notice);
       doc.notice = normNotice(data);
+      board = before !== JSON.stringify(doc.notice);
     } else if (a === 'lock') {
       doc.lock = normLock(data);
+      lock = true;
     } else {
       return;
     }
-    detectChat(); detectPins();
-    saveLocal(); renderAll(); renderNotice(); renderChars(); renderPeople(); renderLockUi();
+    if (board || people || lock) saveLocal();
+    if (board) { detectChat(); detectPins(); renderAll(); }
+    if (people) { renderChars(); renderPeople(); }
+    if (lock) renderLockUi();
+    if (board) renderNotice();
   }
   function applyDbPatch(seg, data) {
     if (!data || typeof data !== 'object') return;
@@ -830,7 +851,7 @@
   function pushMyRoster(force) {
     if (net.mode !== 'firebase' || !me) return;
     const t = Date.now();
-    if (!force && t - rosterPushAt < 4000) return;
+    if (!force && t - rosterPushAt < 20000) return;   // 20초에 한 번이면 'N분 전' 표시에 충분
     rosterPushAt = t;
     const key = rosterKeyFor(me.name);
     if (myRosterKey && myRosterKey !== key) {
