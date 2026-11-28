@@ -1273,27 +1273,25 @@
   const SEATS = {
     /* 💬 유리 회의실 — 원탁 주변 민트 의자 6석 + 원탁 옆 보조 슬롯 2 */
     meeting: [
-      { x: 18.0, y: 29.6 }, { x: 21.7, y: 26.9 }, { x: 25.8, y: 27.1 },
-      { x: 29.6, y: 31.2 }, { x: 26.6, y: 36.4 }, { x: 22.7, y: 35.6 },
-      { x: 15.0, y: 36.8 }, { x: 30.6, y: 40.9 }
+      { x: 18.0, y: 28.1 }, { x: 21.6, y: 25.2 }, { x: 25.9, y: 25.1 },
+      { x: 29.6, y: 29.7 }, { x: 26.6, y: 34.9 }, { x: 22.7, y: 34.1 },
+      { x: 15.0, y: 35.3 }, { x: 30.6, y: 39.4 }
     ],
     /* 👑 대표실 — 큰 책상 핑크 의자 + 주변 보조 슬롯 2 */
     boss: [
-      { x: 73.3, y: 30.4 }, { x: 56.2, y: 34.8 }, { x: 72.0, y: 43.2 }
+      { x: 73.3, y: 28.6 }, { x: 56.2, y: 33.0 }, { x: 72.0, y: 41.4 }
     ],
     /* 💻 작업실 — 원목 책상 4석의 핑크 의자 + 주변 보조 슬롯 2 */
     work: [
-      { x: 36.6, y: 42.9 }, { x: 30.4, y: 49.0 }, { x: 57.9, y: 51.2 }, { x: 44.6, y: 58.4 },
-      { x: 24.7, y: 54.6 }, { x: 57.0, y: 42.0 }
+      { x: 37.0, y: 42.2 }, { x: 30.4, y: 47.8 }, { x: 57.9, y: 49.8 }, { x: 44.6, y: 57.0 },
+      { x: 24.7, y: 53.1 }, { x: 57.0, y: 40.5 }
     ],
     /* ☕ 라운지 — 라벤더 소파 4석 + 핑크 푸프 + 라운지·입구 쪽 보조 슬롯 */
     lounge: [
-      { x: 61.8, y: 64.2 }, { x: 67.4, y: 67.2 }, { x: 73.2, y: 70.4 }, { x: 78.4, y: 73.1 },
-      { x: 63.4, y: 71.8 }, { x: 56.8, y: 60.0 }, { x: 47.5, y: 73.5 }, { x: 9.2, y: 76.8 }
+      { x: 61.8, y: 63.0 }, { x: 67.4, y: 66.0 }, { x: 73.2, y: 69.2 }, { x: 78.4, y: 71.9 },
+      { x: 63.4, y: 70.6 }, { x: 56.8, y: 58.8 }, { x: 47.5, y: 72.3 }, { x: 9.2, y: 75.6 }
     ]
   };
-  /* 의자에 앉은 모양이 되도록 발끝이 좌석 앞쪽에 오게 살짝 들어 올리는 값(%) */
-  const SIT_LIFT = { meeting: 1.5, boss: 1.8, work: 1.5, lounge: 1.2 };
   const CHAR_GAP = 6.4;          /* 캐릭터 폭(%) — 좌석이 모자랄 때만 이 간격으로 분산 */
   const seatUse = new Map();     /* id → { zone, idx } — 지금 화면에 앉아 있는 자리 */
 
@@ -1373,7 +1371,7 @@
       if (idx >= 0) {
         taken.add(seatKey(zone, idx));
         seatUse.set(p.id, { zone: zone, idx: idx });
-        x = seats[idx].x; y = seats[idx].y - (SIT_LIFT[zone] || 0);
+        x = seats[idx].x; y = seats[idx].y;
       } else {
         /* 좌석이 모자람 → 구역 첫 자리 주변에 겹치지 않게 분산 */
         const home = seats[0];
@@ -1472,7 +1470,9 @@
       const si = (typeof xy.idx === 'number' && xy.idx >= 0) ? xy.idx : 0;
       const many = xy.zone && zoneCount[xy.zone] > 1;
       el.style.setProperty('--bo', (many ? (si % 3) * 13 : 0) + 'px');
-      const baseLabel = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area || areaOf(p.x, p.y)] || '대기 중');
+      /* 말풍선은 짧게 — '회의실 · 코드 검수' → '코드 검수' (구역은 이름표/배지가 알려 준다) */
+      const baseLabel = (p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area || areaOf(p.x, p.y)] || '대기 중'))
+        .replace(/^(대표실|회의실|작업실|라운지|휴게존)\s*·\s*/, '');
       const label = p.off ? ('자리비움 · ' + agoStr(p.at)) : baseLabel;
       const bub = $('.bubble', el);
       // 자리비운 피클은 이름표에만 시간을 붙이고 말풍선은 숨겨 지도가 겹쳐 보이지 않게 한다
