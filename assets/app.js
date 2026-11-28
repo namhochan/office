@@ -1536,8 +1536,16 @@
   }
 
   function isNoticeMsg(m) { return !!(doc.notice && m && doc.notice.msgId && doc.notice.msgId === m.id); }
+  /* 내 글인지 — 같은 닉네임(공백·👑 무시)이면 내 글로 보고 오른쪽 노란 말풍선에 붙인다.
+     다른 탭·다른 기기에서 같은 이름으로 쓴 글도 같은 사람으로 보인다. */
+  function isMyMsg(m) {
+    if (!m) return false;
+    if (me && m.by === clientId) return true;
+    const myNick = me ? nickKeyOf(me.name) : '';
+    return !!(myNick && nickKeyOf(m.nick) === myNick);
+  }
   function chatMsgHTML(m) {
-    const mine = m.by === clientId || (me && m.nick === me.name && !m.by);
+    const mine = isMyMsg(m);
     if (m.kind === 'sys') return '<div class="msg sys" data-msg="' + esc(m.id) + '"><div class="text">' + esc(m.text) + '</div>' +
       '<button class="msg-del sys-del" type="button" data-delmsg="' + esc(m.id) + '" title="이 알림 지우기" aria-label="이 알림 지우기">✕</button></div>';
     const q = m.reply
@@ -1546,13 +1554,17 @@
           '<span class="q-txt">' + esc(clipText(m.reply.text, 46)) + '</span></button>'
       : '';
     const noticed = isNoticeMsg(m);
+    /* 상대 글에만 아바타·닉네임(대표/AI 배지)을 보여 준다 — 카톡처럼 내 글은 말풍선만 */
+    const metaBits = [];
+    if (!mine) metaBits.push('<b>' + aiMark(m) + crownHTML(m.nick) + esc(m.nick || '피클') + '</b>' + aiPill(m) + rolePill(m.nick));
+    if (noticed) metaBits.push('<span class="pin-flag" title="회의실 상단 고정 공지">📌 공지</span>');
+    const meta = metaBits.length ? '<div class="meta">' + metaBits.join('') + '</div>' : '';
     return '<div class="msg ' + (mine ? 'mine' : '') + (isBoss(m.nick) ? ' boss' : '') + (m.ai ? ' ai' : '') + (noticed ? ' is-notice' : '') + '" data-msg="' + esc(m.id) + '">' +
       '<span class="ava">' + avatarSVG(charParts(m), 34) + '</span>' +
-      '<div class="body"><div class="meta"><b>' + aiMark(m) + crownHTML(m.nick) + esc(m.nick || '피클') + '</b>' + aiPill(m) + rolePill(m.nick) +
-      (noticed ? '<span class="pin-flag" title="회의실 상단 고정 공지">📌 공지</span>' : '') +
-      '<span>' + nowStr(m.at) + '</span></div>' +
-      q +
-      '<div class="text">' + hl(m.text) + '</div>' +
+      '<div class="body">' + meta +
+        '<div class="bubble-row"><div class="bubble-col">' + q +
+          '<div class="text">' + hl(m.text) + '</div>' +
+        '</div><span class="time">' + nowStr(m.at) + '</span></div>' +
       '<div class="msg-tools">' +
         '<button class="rx reply-btn" type="button" data-reply="' + esc(m.id) + '" title="이 글에 답글 달기">' +
           '<span class="rx-e">↩️</span><span class="rx-l">토론/답글</span></button>' +
@@ -2617,11 +2629,65 @@
     } catch (e) { return false; }
   }
 
+  /* ───────────── 🗺️ 회의실 미니 맵 · ⛶ 카톡 크게 보기 ───────────── */
+  const MEET_MAP_KEY = 'pjo_meet_map';
+  let meetMapOpen = store(MEET_MAP_KEY) === '1';
+  let bigChat = false;
+
+  function mapHome() { return $('#view-office .map-card'); }
+  function moveMapHome() {
+    const home = mapHome(), wrap = $('#mapwrap');
+    if (home && wrap && wrap.parentElement !== home) home.appendChild(wrap);
+  }
+  /* 맵은 하나만 있고, 회의실에서 펼쳤을 때만 채팅 위로 옮겨 그린다 (오피스 탭에서는 원래 자리) */
+  function applyMeetMap() {
+    const panel = $('#meetMap'), slot = $('#meetMapSlot'), wrap = $('#mapwrap');
+    if (!panel || !slot || !wrap) return;
+    const meetingActive = !!($('#view-meeting') && $('#view-meeting').classList.contains('is-active'));
+    if (meetMapOpen && meetingActive) { if (wrap.parentElement !== slot) slot.appendChild(wrap); }
+    else moveMapHome();
+    panel.hidden = !meetMapOpen;
+    const vm = $('#view-meeting');
+    if (vm) vm.classList.toggle('map-open', !!meetMapOpen);
+    const btn = $('#btnMeetMap');
+    if (btn) {
+      btn.classList.toggle('is-on', !!meetMapOpen);
+      btn.setAttribute('aria-pressed', meetMapOpen ? 'true' : 'false');
+      btn.innerHTML = meetMapOpen ? '🗺️ <span class="cl">맵 접기</span>' : '🗺️ <span class="cl">맵 보기</span>';
+    }
+    if (meetMapOpen && meetingActive) renderChars();
+  }
+  function setMeetMap(on) {
+    meetMapOpen = !!on;
+    store(MEET_MAP_KEY, meetMapOpen ? '1' : '0');
+    if (meetMapOpen && !($('#view-meeting') && $('#view-meeting').classList.contains('is-active'))) setView('meeting');
+    applyMeetMap();
+    if (meetMapOpen) { const log = $('#chatLog'); if (log) log.scrollTop = log.scrollHeight; }
+  }
+  /* ⛶ 카톡 크게 보기 — 상단 헤더·탭·맵·안건 패널을 접고 채팅창을 화면 가득 채운다 */
+  function setBigChat(on) {
+    bigChat = !!on;
+    document.body.classList.toggle('big-chat', bigChat);
+    const b = $('#btnBigChat');
+    if (b) {
+      b.classList.toggle('is-on', bigChat);
+      b.setAttribute('aria-pressed', bigChat ? 'true' : 'false');
+      b.innerHTML = bigChat ? '⛶ <span class="cl">나가기</span>' : '⛶ <span class="cl">카톡 크게 보기</span>';
+      b.title = bigChat ? '작게 보기로 돌아갑니다 (Esc)' : '상단 헤더와 맵을 접고 채팅창을 화면 가득 크게 봅니다';
+    }
+    if (bigChat) {
+      if (!($('#view-meeting') && $('#view-meeting').classList.contains('is-active'))) setView('meeting');
+      const log = $('#chatLog'); if (log) log.scrollTop = log.scrollHeight;
+    }
+    syncNotifOffset();
+  }
+
   /* ───────────── 탭 / 뷰 ───────────── */
   function setView(v) {
     $$('.tab').forEach(function (t) { t.classList.toggle('is-active', t.dataset.view === v); });
     $$('.view').forEach(function (s) { s.classList.toggle('is-active', s.id === 'view-' + v); });
     if (v === 'meeting') { clearUnread(); setTimeout(function () { const log = $('#chatLog'); log.scrollTop = log.scrollHeight; }, 30); }
+    if (v === 'meeting') applyMeetMap(); else if (v === 'office') moveMapHome();
     if (me && v === 'meeting' && me.area !== 'meeting') walkInto('meeting');
     if (me && v === 'work' && me.area !== 'work') walkInto('work');
     if (me && v === 'cafe' && me.area !== 'work') walkInto('work');
@@ -2680,6 +2746,14 @@
     });
     $('#btnStatus').addEventListener('click', function () { applyStatus($('#statusInput').value); });
     $('#statusInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); applyStatus(this.value); } });
+
+    /* 🗺️ 맵 보기 · ⛶ 카톡 크게 보기 */
+    const mmBtn = $('#btnMeetMap');
+    if (mmBtn) mmBtn.addEventListener('click', function () { setMeetMap(!meetMapOpen); });
+    const mmFold = $('#btnMeetMapFold');
+    if (mmFold) mmFold.addEventListener('click', function () { setMeetMap(false); });
+    const bigBtn = $('#btnBigChat');
+    if (bigBtn) bigBtn.addEventListener('click', function () { setBigChat(!bigChat); });
 
     if ($('#chatLog')) $('#chatLog').addEventListener('click', function (e) {
       const dm = e.target.closest('[data-delmsg]');
@@ -3021,10 +3095,14 @@
 
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
+        const modalOpen = ['#dbModal', '#aiModal', '#assignModal', '#lockModal', '#onboard'].some(function (s) {
+          const el = $(s); return !!(el && !el.hidden);
+        });
         $('#dbModal').hidden = true; $('#aiModal').hidden = true;
         const am = $('#assignModal'); if (am) am.hidden = true;
         if (me) $('#onboard').hidden = true;
         if (replyTo) clearReply();
+        if (bigChat && !modalOpen) setBigChat(false);
       }
     });
 
@@ -3106,6 +3184,7 @@
     renderAll();
     renderChars();
     renderPeople();
+    applyMeetMap();
     renderLockUi();
     const lockedNow = lockOn() && !unlocked();
     if (lockedNow) { if ($('#lockPw')) $('#lockPw').focus(); }
