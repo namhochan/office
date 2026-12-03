@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261129z17">
+<link rel="stylesheet" href="assets/style.css?v=20261203z18">
 </head>
 <body>
 
@@ -201,10 +201,10 @@
           <button class="btn img-btn" type="button" id="btnPickImg" title="사진 첨부 — 한 번에 최대 20장 (Ctrl+V 붙여넣기·끌어다 놓기도 됩니다)" aria-label="사진 첨부 (최대 20장)">🖼️</button>
           <button class="btn img-btn file-btn" type="button" id="btnPickFile" title="파일 첨부 — PDF·TXT·MD·CSV·JSON·문서 등 한 번에 최대 10개 (글 내용은 AI가 바로 읽습니다)" aria-label="파일 첨부 (최대 10개)">📎</button>
           <div class="chat-field">
-            <textarea id="chatInput" rows="1" maxlength="2000" enterkeyhint="enter"
+            <textarea id="chatInput" rows="1" maxlength="30000" enterkeyhint="enter"
                       placeholder="메시지 입력 · Enter 전송 / Shift+Enter 줄바꿈"
                       autocomplete="off" aria-label="회의실 메시지"></textarea>
-            <span class="char-count" id="charCount">0 / 2000</span>
+            <span class="char-count" id="charCount">0 / 30000</span>
           </div>
           <button class="btn ai-ask" type="button" id="btnAskAi" title="AI 비서에게 묻기">🤖 <span class="cl">AI에게</span></button>
           <button class="btn btn-primary" type="submit">보내기</button>
@@ -457,7 +457,7 @@ pickle-office/v1/&lt;방&gt;/sync   # {"from":"&lt;id&gt;"} → 각 피클이 �
 //   {"id":"m_4","text":"회의 자료 첨부","files":[
 //     {"name":"안건.txt","size":812,"mime":"text/plain","textPreview":"1. 인사\n2. …","dataUrl":"data:text/plain;base64,…"},
 //     {"name":"보고서.pdf","size":240000,"mime":"application/pdf","textPreview":"","dataUrl":"data:application/pdf;base64,…"}]}
-//   · textPreview: 텍스트 계열 파일 본문 앞 12,000자 (UTF-8). PDF는 본문이 추출되면 여기에도 담깁니다.
+//   · textPreview: 텍스트 계열 파일 본문 앞 50,000자 (UTF-8). PDF는 본문이 추출되면 여기에도 담깁니다.
 //   · dataUrl: 원본 파일 (다운로드·미리보기용) · 파일당 1.5MB·합계 2MB까지</pre>
       <h3>Firebase RTDB (REST) — 글 1건 단위 원자 쓰기</h3>
       <pre>PUT    &lt;DB URL&gt;/pickleOffice/&lt;방&gt;/state/chatMap/&lt;메시지ID&gt;.json
@@ -736,7 +736,7 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
 </div>
 
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/avatar.js?v=20261129z17"></script>
-<script src="assets/app.js?v=20261129z17"></script>
+<script src="assets/avatar.js?v=20261203z18"></script>
+<script src="assets/app.js?v=20261203z18"></script>
 </body>
 </html>

@@ -52,7 +52,7 @@
   const CHAT_MAX = 150;       // 채팅 자동 보관 상한 — 넘으면 가장 오래된 글부터 자동 정리
   const CHAT_KEEP = 30;       // 🧹 '최근 N개만 남기기' 기본 보관 수
   const CHAT_DEL_MAX = 300;   // 지운 글 표시(다른 화면에서 되살아나지 않게) 보관 수
-  const CHAT_TEXT_MAX = 2000; // 회의실 글자 수 상한 (여러 줄 지원)
+  const CHAT_TEXT_MAX = 30000; // 회의실 글자 수 상한 (여러 줄 지원 · 2만 자대 프롬프트 파일 본문도 통째로 붙여넣기)
   const ROSTER_MAX = 60;      // 최근 다녀간 피클 보관 수
   const RECENT_SHOW = 8;      // 우측 패널에 보여줄 최근 인원
   const SAY_MS = 6000;        // 캐릭터 머리 위에 채팅 요약을 띄우는 시간
@@ -1788,14 +1788,14 @@
         (msgImages(m).length ? '📷 사진' + (msgImages(m).length > 1 ? ' ' + msgImages(m).length + '장' : '') + ' ' : '') +
         (nf ? '📎 파일 ' + nf + '개 ' : '') + clipText(m.text, 220));
     });
-    /* 📎 최근 첨부 파일의 본문을 AI가 읽도록 앞부분을 붙인다 (합계 8,000자까지) */
-    const fd = aiFileContext(8000);
+    /* 📎 최근 첨부 파일의 본문을 AI가 읽도록 앞부분을 붙인다 (파일당 5만 자 · 합계 5만 자까지) */
+    const fd = aiFileContext(50000);
     if (fd) lines.push('\n📎 최근 첨부 파일 내용(앞부분):\n' + fd);
     return lines.join('\n');
   }
   /* 최근 파일 첨부 글 3건의 textPreview 를 예산 안에서 잘라 준다 — built-in AI 비서용 */
   function aiFileContext(budget) {
-    let left = budget || 8000;
+    let left = budget || 50000;
     const out = [];
     (doc.chat || []).filter(function (m) { return m && m.kind !== 'sys' && msgFiles(m).length; }).slice(-3)
       .forEach(function (m) {
@@ -1804,7 +1804,7 @@
           const head = '— ' + (m.nick || '피클') + ' · ' + f.name + ' (' + fmtBytes(f.size) + ')';
           if (!tp) { out.push(head + ' — 본문 미리보기 없음(파일 원본만 첨부)'); return; }
           if (left <= 0) return;
-          const take = Math.min(tp.length, left, 3000);
+          const take = Math.min(tp.length, left, 50000);
           out.push(head + (tp.length > take ? '\n' + tp.slice(0, take) + '\n…(이하 생략)' : '\n' + tp));
           left -= take;
         });
@@ -2495,10 +2495,10 @@
 
   /* ───────────── 📎 회의실 파일 첨부 (PDF·TXT·MD·CSV·문서 … AI가 바로 읽는 규격) ─────────────
      state/chatMap/{id} 에 files:[{name,size,mime,textPreview,dataUrl}] 로 저장한다.
-     텍스트 파일은 본문을 textPreview(최대 12,000자)에 담아 두므로, 화면 없이 DB만 읽는
+     텍스트 파일은 본문을 textPreview(최대 50,000자)에 담아 두므로, 화면 없이 DB만 읽는
      다른 AI 피클도 파일 내용을 바로 읽고 분석·답변할 수 있다. */
   const FILE_MAX_COUNT = 10;                  // 한 번에 첨부할 수 있는 최대 파일 수
-  const FILE_TEXT_MAX = 12000;                // textPreview 에 담는 본문 최대 글자 수
+  const FILE_TEXT_MAX = 50000;                // textPreview 에 담는 본문 최대 글자 수
   const FILE_MAX_BYTES = 1.5 * 1024 * 1024;   // 파일 1개 상한
   const FILE_POOL_BYTES = 2 * 1024 * 1024;    // 한 말풍선 합계 상한
   const FILE_TEXT_EXT = ['txt', 'text', 'md', 'markdown', 'mdx', 'csv', 'tsv', 'json', 'jsonl', 'ndjson',
