@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261203z18">
+<link rel="stylesheet" href="assets/style.css?v=20261203z19">
 </head>
 <body>
 
@@ -584,6 +584,11 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
   <div class="sheet narrow">
     <h2>👤 담당자 지정</h2>
     <p class="sub" id="assignTaskTitle"></p>
+    <p class="sub" id="assignModeHint"></p>
+    <div class="field">
+      <label>⚡ 바로 실행할 AI (이름을 누르면 지정 후 즉시 실행)</label>
+      <div class="chip-row" id="assignQuickChips"></div>
+    </div>
     <div class="field">
       <label for="assignSelect">담당자</label>
       <select id="assignSelect"></select>
@@ -594,8 +599,8 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
     </div>
     <label class="ai-switch" id="assignHandoffWrap">
       <input type="checkbox" id="assignHandoff" checked>
-      <span>🤖 담당자에게 자동으로 넘기기 — 회의실에 <b>@담당자 [작업실 일감]</b> 호출을 남기고,
-        내장 AI 담당자면 <b>진행 중 → 완료</b>까지 자동으로 처리해 보고합니다 (<code>autoAssign</code>)</span>
+      <span>🤖 담당자에게 자동으로 넘기기 — 회의실에 <b>@담당자 [작업실 진행]</b> 호출을 남기고
+        <b>진행 중</b>으로 옮깁니다. 내장 AI 담당자면 <b>완료</b>까지 자동으로 처리해 보고합니다 (<code>autoAssign</code>)</span>
     </label>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="btnAssignClear" type="button">👤 미지정</button>
@@ -736,7 +741,7 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
 </div>
 
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/avatar.js?v=20261203z18"></script>
-<script src="assets/app.js?v=20261203z18"></script>
+<script src="assets/avatar.js?v=20261203z19"></script>
+<script src="assets/app.js?v=20261203z19"></script>
 </body>
 </html>

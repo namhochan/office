@@ -297,6 +297,10 @@
     out.aiStatus = ['assigned', 'doing', 'done', 'failed'].indexOf(out.aiStatus) >= 0 ? out.aiStatus : '';
     out.resultSummary = clipTextKeep(out.resultSummary, 900);
     out.resultLink = String(out.resultLink || out.link || '').slice(0, 500);
+    /* ⏱ 실행·완료 시각과 완료 보고 여부 — 진행 경과 표시·중복 보고 방지에 쓴다 */
+    out.startedAt = Number(out.startedAt) || 0;
+    out.doneAt = Number(out.doneAt) || 0;
+    out.reportedDone = !!out.reportedDone;
     if (out.aiStatus === 'done' && out.status !== 'done') out.status = 'done';
     return out;
   }
@@ -3128,6 +3132,26 @@
     if (workFilter === '__none') return !who;
     return who === workFilter;
   }
+  /* ⏱ 진행 경과 — 실행 중 카드가 “하고 있는지” 바로 보이게 */
+  function elapsedText(ts) {
+    const t0 = Number(ts) || 0;
+    if (!t0) return '방금 전';
+    const s = Math.max(0, Math.floor((Date.now() - t0) / 1000));
+    if (s < 60) return '방금 전';
+    const m = Math.floor(s / 60);
+    if (m < 60) return m + '분째';
+    const h = Math.floor(m / 60);
+    if (h < 24) return h + '시간째';
+    return Math.floor(h / 24) + '일째';
+  }
+  function refreshWorkElapsed() {
+    $$('.ai-state.doing[data-since]').forEach(function (el) {
+      const span = el.querySelector('.elapsed');
+      if (!span) return;
+      const label = elapsedText(el.dataset.since);
+      if (span.textContent !== label) span.textContent = label;
+    });
+  }
   function renderWork() {
     const cols = { todo: [], doing: [], done: [] };
     doc.tasks.forEach(function (t) { if (taskVisible(t)) (cols[t.status] || cols.todo).push(t); });
@@ -3151,15 +3175,23 @@
           ? '<a class="t-link" href="' + esc(t.link) + '" target="_blank" rel="noopener noreferrer" draggable="false" title="' + esc(t.link) + '">🔗 ' + esc(linkHost(t.link)) + '</a>'
           : '<span class="t-nolink">🔗 결과 링크 없음</span>';
         const aiState = (function () {
+          const who = String(t.assignee || '').trim();
+          const since = t.startedAt || t.updatedAt || Date.now();
+          if (k === 'doing' && (t.aiStatus === 'doing' || t.aiStatus === 'assigned' || t.autoAssign)) {
+            return '<span class="ai-state doing pulse" data-since="' + since + '" title="실행 시작 시각">🔄 ' +
+              (who ? esc(who) + ' ' : '') + '진행 중 · <span class="elapsed">' + elapsedText(since) + '</span></span>';
+          }
           if (t.aiStatus === 'assigned') return '<span class="ai-state">🤖 자동 착수 대기</span>';
-          if (t.aiStatus === 'doing') return '<span class="ai-state doing">🤖 AI 작업 중</span>';
-          if (t.aiStatus === 'done') return '<span class="ai-state done">🤖 AI 완료</span>';
+          if (t.aiStatus === 'done') return '<span class="ai-state done">' + (who ? '✅ ' + esc(who) + ' 완료' : '✅ 완료') + '</span>';
           if (t.aiStatus === 'failed') return '<span class="ai-state failed">🤖 자동 처리 실패</span>';
           return t.autoAssign ? '<span class="ai-state">🤖 자동 넘김</span>' : '';
         })();
+        const running = aiState.indexOf('ai-state doing') >= 0;
         const urgentPill = t.urgent ? '<span class="ai-state failed">🔥 긴급</span>' : '';
-        return '<li class="task ' + (k === 'done' ? 'done' : '') + '" draggable="true" data-task="' + esc(t.id) + '">' +
-          '<div class="t-title">' + esc(t.title) + '</div>' +
+        return '<li class="task ' + (k === 'done' ? 'done' : '') + (running ? ' running' : '') + '" draggable="true" data-task="' + esc(t.id) + '">' +
+          '<div class="t-title">' +
+            (k === 'todo' ? '<button class="t-check" type="button" data-start="' + esc(t.id) + '" title="담당 AI를 넣어 바로 실행" aria-label="일감 바로 실행">☐</button>' : '') +
+            '<span class="t-name">' + esc(t.title) + '</span></div>' +
           '<div class="t-linkrow">' + link + '</div>' +
           ((aiState || urgentPill) ? '<div class="t-ai">' + urgentPill + aiState + '</div>' : '') +
           (t.resultSummary ? '<div class="t-sum" title="AI·담당자 결과 요약">' + esc(t.resultSummary) + '</div>' : '') +
@@ -3413,13 +3445,34 @@
 
   /* ───────────── 👤 담당자 지정 모달 ───────────── */
   let assignTaskId = null;
-  function openAssignModal(id) {
+  let assignStartMode = false;   // 체크·▶ 진행에서 열렸으면 → 지정하는 순간 실행
+  function renderAssignQuickChips() {
+    const wrap = $('#assignQuickChips');
+    if (!wrap) return;
+    const names = aiChoices().filter(function (n) {
+      return n && n !== '미지정' && !sameNick(n, '남이사');
+    });
+    wrap.innerHTML = names.map(function (n) {
+      const meta = assigneeMeta(n);
+      return '<button type="button" class="chip q" data-quick="' + esc(n) + '" title="' + esc(n) + ' 님에게 바로 실행">' +
+        '<span class="qdot" style="background:' + esc(meta.color) + '"></span>' + esc(n) + '</button>';
+    }).join('');
+  }
+  function openAssignModal(id, opts) {
     if (!me) { openOnboard(true); return; }
     const t = doc.tasks.find(function (x) { return x.id === id; });
     if (!t) return;
     assignTaskId = id;
+    assignStartMode = !!(opts && opts.start);
     const titleEl = $('#assignTaskTitle');
     if (titleEl) titleEl.textContent = clipText(t.title, 60);
+    const hint = $('#assignModeHint');
+    if (hint) {
+      hint.textContent = assignStartMode
+        ? '⚡ AI 이름을 한 번 누르면 담당자 지정 + 진행 중 이동 + 실행 지시까지 바로 합니다.'
+        : '⚡ AI 이름을 누르면 바로 담당자로 지정합니다. 「자동으로 넘기기」가 켜져 있으면 실행까지 이어집니다.';
+    }
+    renderAssignQuickChips();
     const sel = $('#assignSelect');
     if (sel) {
       const extra = taskAssignees().filter(function (n) { return ASSIGNEES.indexOf(n) < 0; });
@@ -3431,10 +3484,15 @@
     const c = $('#assignCustom'); if (c) c.value = '';
     const m = $('#assignModal'); if (m) m.hidden = false;
   }
-  function applyAssign(name) {
+  function closeAssignModal() {
+    const m = $('#assignModal'); if (m) m.hidden = true;
+    assignStartMode = false;
+  }
+  function applyAssign(name, opts) {
     const t = doc.tasks.find(function (x) { return x.id === assignTaskId; });
     if (!t) return;
     const who = String(name || '').trim().slice(0, 16);
+    const startMode = (opts && typeof opts.start === 'boolean') ? opts.start : assignStartMode;
     const meta = assigneeMeta(who);
     t.assignee = who;
     t.assigneeColor = meta.color;
@@ -3442,11 +3500,12 @@
     t.assigneeId = '';
     t.updatedAt = Date.now();
     saveLocal(); renderWork(); dbTaskPut(t); publishState(60);
-    const m = $('#assignModal'); if (m) m.hidden = true;
+    closeAssignModal();
     toast(who ? ('👤 담당자를 ' + who + '(으)로 지정했습니다') : '👤 담당자를 미지정으로 바꿨습니다');
-    /* 🤖 담당자에게 자동으로 넘기기 — 체크되어 있으면 회의실 호출 + AI 자동 착수 */
+    /* 🤖 담당자에게 자동으로 넘기기 — 체크되어 있거나 실행 모드로 열렸으면 바로 진행 */
     const box = $('#assignHandoff');
-    if (who && (!box || box.checked)) setTimeout(function () { handoffTask(t); }, 120);
+    const auto = !!who && (startMode || !box || box.checked);
+    if (auto) setTimeout(function () { handoffTask(t, { moveToDoing: true }); }, 120);
   }
   function saveAssign() {
     const c = $('#assignCustom');
@@ -4056,38 +4115,87 @@
     return ASSIGNEES.some(function (n) { return n !== '미지정' && n !== '남이사' && nickKeyOf(n) === k; });
   }
   function taskCallText(task) {
-    return '@' + String(task.assignee || '').trim() + ' [작업실 일감] ' + clipText(task.title, 90) +
+    return '@' + String(task.assignee || '').trim() + ' [작업실 진행] ' + clipText(task.title, 90) +
+      ' (일감ID: ' + task.id + ')' +
       (task.urgent ? '\n🔥 긴급' : '') +
       (task.link ? '\n🔗 결과 링크: ' + task.link : '') +
-      '\n— 진행 중으로 옮기고 결과를 카드에 남겨 주세요. 내장 AI 담당자면 자동으로 착수해 완료 보고합니다.';
+      '\n진행 중으로 옮겼습니다. 작업이 끝나면 작업실 카드(tasksMap)를 완료(done)로 바꾸고 회의실에 ✅ [작업실 완료] 보고를 올려 주세요.';
   }
-  function handoffTask(task) {
+  /* ☐ 체크·▶ 진행에서 시작 — 담당자가 없거나 사람뿐이면 바로 실행할 AI를 고르게 한다 */
+  function startTask(id) {
+    if (!me) { openOnboard(true); return; }
+    const t = doc.tasks.find(function (x) { return x.id === id; });
+    if (!t) return;
+    const who = String(t.assignee || '').trim();
+    const weak = !who || who === '미지정' || sameNick(who, '남이사');
+    if (weak) { openAssignModal(t.id, { start: true }); return; }
+    handoffTask(t, { moveToDoing: true });
+  }
+  function handoffTask(task, opts) {
     if (!me) { openOnboard(true); return; }
     if (!task) return;
+    const o = Object.assign({ moveToDoing: true }, opts || {});
     const who = String(task.assignee || '').trim();
-    if (!who) { openAssignModal(task.id); toast('먼저 담당자를 지정해 주세요'); return; }
+    if (!who) { openAssignModal(task.id, { start: true }); toast('먼저 실행할 AI를 골라 주세요'); return; }
     const meta = assigneeMeta(who);
     task.assignee = who;
     task.assigneeColor = meta.color;
     task.assigneeStyle = meta.style;
     task.autoAssign = true;
-    task.aiStatus = isAiPickle(who) ? 'assigned' : '';
+    if (o.moveToDoing) {
+      task.status = 'doing';
+      task.startedAt = task.startedAt || Date.now();
+      task.doneAt = 0;
+      task.reportedDone = false;
+    }
+    task.aiStatus = isAiPickle(who) ? 'doing' : 'assigned';
     task.assignedAt = Date.now();
     task.assignedBy = me.name;
     task.updatedAt = Date.now();
     saveLocal(); renderWork();
     if (net.mode === 'firebase') dbTaskPut(task); else publishState(60);
     postRoomMessage(taskCallText(task), { taskCall: { taskId: task.id, assignee: who, autoAssign: true } });
-    toast('🤖 ' + who + ' 님에게 일감을 넘겼습니다 · 회의실에 호출을 남겼습니다', 3600);
+    toast('🚀 ' + who + ' 님에게 실행 지시했습니다 · 진행 중으로 이동 (완료 시 회의실 보고)', 3800);
     if (aiOn() && sameNick(aiName(), who)) setTimeout(function () { autoWorkTask(task); }, 600);
+  }
+  /* ✓ 완료 — 담당자가 있던 실행 일감이면 회의실에 완료 보고를 한 번만 올린다 */
+  function completeTask(task, opts) {
+    if (!task) return;
+    if (!me) { openOnboard(true); return; }
+    const wasDone = task.status === 'done';
+    const who = String(task.assignee || '').trim();
+    task.status = 'done';
+    task.aiStatus = 'done';
+    task.doneAt = Date.now();
+    task.updatedAt = Date.now();
+    saveLocal(); renderWork(); dbTaskPut(task); publishState(60);
+    if (wasDone) return;
+    const needReport = !!task.autoAssign && !task.reportedDone;
+    if (!needReport) { toast('✅ 완료로 옮겼습니다'); return; }
+    task.reportedDone = true;
+    saveLocal(); if (net.mode === 'firebase') dbTaskPut(task);
+    const lines = ['✅ [작업실 완료] 「' + clipText(task.title, 90) + '」'];
+    if (who) lines.push('👤 담당: ' + who + (isAiPickle(who) ? ' (AI)' : ''));
+    if (task.resultSummary) lines.push(task.resultSummary);
+    if (task.link) lines.push('🔗 ' + task.link);
+    if (!task.resultSummary && !task.link) lines.push('— 결과는 작업실 카드에 정리했습니다.');
+    postRoomMessage(lines.join('\n'), { taskShare: { taskId: task.id } });
+    toast('✅ 완료로 옮겼습니다 · 회의실에 완료 보고를 올렸습니다', 3600);
   }
   /* 내장 AI가 담당자면 진행 중 → 완료까지 자동으로 처리하고 결과를 회의실에 보고한다 */
   async function autoWorkTask(task) {
     if (!task || !aiOn()) return;
     if (!sameNick(aiName(), task.assignee)) return;
-    if (aiBusy) { toast('🤖 AI가 다른 작업 중입니다 · 이 일감은 잠시 뒤 다시 넘겨 주세요'); return; }
+    if (aiBusy) {
+      task.aiStatus = 'assigned'; task.updatedAt = Date.now();
+      saveLocal(); renderWork(); if (net.mode === 'firebase') dbTaskPut(task);
+      toast('🤖 AI가 다른 작업 중입니다 · 이 일감은 잠시 뒤 다시 체크해 주세요');
+      return;
+    }
     aiBusy = true; publishAiPresence();
-    task.status = 'doing'; task.aiStatus = 'doing'; task.updatedAt = Date.now();
+    task.status = 'doing'; task.aiStatus = 'doing';
+    task.startedAt = task.startedAt || Date.now();
+    task.updatedAt = Date.now();
     saveLocal(); renderWork();
     if (net.mode === 'firebase') dbTaskPut(task);
     try {
@@ -4100,6 +4208,7 @@
       task.status = 'done'; task.aiStatus = 'done';
       task.resultSummary = clipTextKeep(out, 900);
       task.doneAt = Date.now(); task.updatedAt = Date.now();
+      task.reportedDone = true;
       saveLocal(); renderWork();
       if (net.mode === 'firebase') dbTaskPut(task);
       postAiMessage('✅ [작업실 완료] 「' + clipText(task.title, 70) + '」\n' + out);
@@ -4546,11 +4655,22 @@
 
     /* 👤 담당자 지정 모달 */
     const asClose = $('#btnAssignClose');
-    if (asClose) asClose.addEventListener('click', function () { $('#assignModal').hidden = true; });
+    if (asClose) asClose.addEventListener('click', closeAssignModal);
     const asSave = $('#btnAssignSave');
     if (asSave) asSave.addEventListener('click', saveAssign);
     const asClear = $('#btnAssignClear');
     if (asClear) asClear.addEventListener('click', function () { applyAssign(''); });
+    const asChips = $('#assignQuickChips');
+    if (asChips) asChips.addEventListener('click', function (e) {
+      const c = e.target.closest('[data-quick]');
+      if (!c) return;
+      /* 실행 모드(체크·▶ 진행)에서는 지정과 동시에 실행까지, 담당자만 바꾸는 창에서는 체크 설정을 따른다 */
+      applyAssign(c.dataset.quick);
+    });
+    const asModal = $('#assignModal');
+    if (asModal) asModal.addEventListener('click', function (e) {
+      if (e.target === asModal) closeAssignModal();
+    });
 
     /* 📝 초안 · 🔍 검수 AI 2명 · 🎙️ 토론 · 📣 자동 소집 */
     const dft = $('#btnDraft');
@@ -4904,6 +5024,8 @@
       const dl = e.target.closest('[data-del]');
       const lk = e.target.closest('[data-link]');
       const as = e.target.closest('[data-assign]');
+      const st = e.target.closest('[data-start]');
+      if (st) { startTask(st.dataset.start); return; }
       if (as) { openAssignModal(as.dataset.assign); return; }
       const ho = e.target.closest('[data-handoff]');
       if (ho) {
@@ -4942,7 +5064,21 @@
         const card = mv.closest('[data-task]');
         const task = doc.tasks.find(function (x) { return x.id === card.dataset.task; });
         if (!task) return;
-        task.status = mv.dataset.move; task.updatedAt = Date.now();
+        const to = mv.dataset.move;
+        /* ☐·▶ 진행·✓ 완료는 담당 AI 지정 → 즉시 실행 → 완료 보고까지 이어진다 */
+        if (to === 'doing' && (task.status || 'todo') === 'todo') {
+          const who = String(task.assignee || '').trim();
+          if (!who || who === '미지정') { openAssignModal(task.id, { start: true }); return; }
+          handoffTask(task, { moveToDoing: true });
+          return;
+        }
+        if (to === 'done') { completeTask(task); return; }
+        task.status = to; task.updatedAt = Date.now();
+        if (to === 'doing') {
+          task.startedAt = task.startedAt || Date.now();
+          if (task.aiStatus === 'done' || task.aiStatus === 'failed') task.aiStatus = '';
+        }
+        if (to === 'todo') { task.startedAt = 0; task.doneAt = 0; task.reportedDone = false; task.aiStatus = ''; }
         saveLocal(); renderWork(); dbTaskPut(task); publishState(60);
       }
     });
@@ -4962,6 +5098,11 @@
         const task = doc.tasks.find(function (x) { return x.id === id; });
         if (!task) return;
         task.status = col.dataset.status; task.updatedAt = Date.now();
+        if (task.status === 'doing') {
+          task.startedAt = task.startedAt || Date.now();
+          if (task.aiStatus === 'done') task.aiStatus = '';
+        }
+        if (task.status === 'todo') { task.startedAt = 0; task.doneAt = 0; task.reportedDone = false; task.aiStatus = ''; }
         dragId = null;
         saveLocal(); renderWork(); dbTaskPut(task); publishState(60);
       });
@@ -5031,6 +5172,7 @@
         });
         $('#dbModal').hidden = true; $('#aiModal').hidden = true;
         const am = $('#assignModal'); if (am) am.hidden = true;
+        assignStartMode = false;
         ['#reviewModal', '#reviewWriteModal', '#debateModal', '#rulesModal'].forEach(function (s) {
           const el = $(s); if (el) el.hidden = true;
         });
@@ -5072,7 +5214,7 @@
     if (me) publishPresence(false);
     rulesTick();
     tick._n = (tick._n || 0) + 1;
-    if (tick._n % 6 === 0) renderPeople();   // 'N분 전' 등 상대 시간 갱신
+    if (tick._n % 6 === 0) { renderPeople(); refreshWorkElapsed(); }   // 'N분 전'·진행 경과 갱신
   }
   function prune() {
     const t = Date.now();
