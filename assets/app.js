@@ -2021,6 +2021,8 @@
             (files.length ? (pics.length ? ' has-files' : ' has-file') : '') + '">' + imgHTML + fileHTML + (hasText ? hl(m.text) : '') + '</div>' +
         '</div><span class="time">' + nowStr(m.at) + '</span></div>' +
       '<div class="msg-tools">' +
+        '<button class="rx copy-btn" type="button" data-copymsg="' + esc(m.id) + '" title="이 글 본문을 클립보드에 복사">' +
+          '<span class="rx-e">📋</span><span class="rx-l">복사</span></button>' +
         '<button class="rx reply-btn" type="button" data-reply="' + esc(m.id) + '" title="이 글에 답글 달기">' +
           '<span class="rx-e">↩️</span><span class="rx-l">토론/답글</span></button>' +
         reactBar(m) +
@@ -2803,10 +2805,12 @@
     const f = hit.f, m = hit.m;
     const modal = $('#fileModal'), body = $('#fmBody'), nm = $('#fmName'), meta = $('#fmMeta');
     const ico = $('#fmIco'), openA = $('#fmOpen'), foot = $('#fmFoot');
+    const cpBtn = $('#fmCopy');
     if (!modal || !body) return;
     fmKey = key;
     revokeFmBlob();
     modal.hidden = false;
+    if (cpBtn) cpBtn.hidden = true;
     if (nm) nm.textContent = f.name || '파일';
     if (meta) meta.textContent = ((fileExt(f.name) || 'FILE').toUpperCase()) + ' · ' + fmtBytes(f.size) + ' · ' + (m.nick || '피클') + ' · ' + nowStr(m.at);
     if (ico) ico.textContent = fileIcon(f);
@@ -2816,6 +2820,7 @@
     const tp = String(f.textPreview || '');
     if (tp.trim()) {
       body.innerHTML = '<pre class="fm-pre">' + esc(tp) + '</pre>';
+      if (cpBtn) cpBtn.hidden = false;
       if (foot && tp.length >= FILE_TEXT_MAX) {
         foot.hidden = false;
         foot.textContent = '앞 ' + FILE_TEXT_MAX.toLocaleString('ko-KR') + '자까지 저장했습니다 · 전체 내용은 다운로드해서 보세요';
@@ -3202,6 +3207,7 @@
           (k !== 'done' ? '<button data-move="done" data-id="' + esc(t.id) + '">✓ 완료</button>' : '') +
           '<button data-handoff="' + esc(t.id) + '" title="🤖 담당자에게 일감을 넘기고 회의실에 호출을 남깁니다">🤖</button>' +
           '<button data-share="' + esc(t.id) + '" title="결과를 회의실에 공유합니다">📢</button>' +
+          '<button data-copytask="' + esc(t.id) + '" title="일감 글을 복사합니다">📋</button>' +
           '<button data-link="' + esc(t.id) + '" title="결과 링크 넣기/바꾸기">🔗</button>' +
           '<button data-del="' + esc(t.id) + '" title="삭제">✕</button>' +
           '</span></div></li>';
@@ -3306,6 +3312,7 @@
         ? '<div><a class="ci-link" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">🔗 ' + esc(linkHost(it.url)) + '</a></div>'
         : '<div><span class="ci-nolink">발행 URL 없음</span></div>') +
       '<div class="ci-actions">' +
+        '<button type="button" data-ccopy="' + esc(it.id) + '" title="제목·키워드·URL을 복사합니다">📋 복사</button>' +
         '<button type="button" data-cedit="' + esc(it.id) + '">✏️ 수정</button>' +
         '<button type="button" data-ctoggle="' + esc(it.id) + '">' + (done ? '↺ 예정으로' : '✔ 발행 완료') + '</button>' +
         '<button type="button" class="danger" data-cdel="' + esc(it.id) + '">🗑️ 삭제</button>' +
@@ -3808,6 +3815,56 @@
       document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove();
       return ok;
     } catch (e) { return false; }
+  }
+
+  /* ───────────── 📋 올라온 글 복사 ─────────────
+     회의실 말풍선·카페 보드 카드·작업실 카드·파일 내용 모달의 글을 클립보드로 보낸다. */
+  function copyPlain(text, okMsg) {
+    const s = String(text == null ? '' : text);
+    if (!s.trim()) { toast('복사할 글이 없습니다'); return Promise.resolve(false); }
+    return Promise.resolve(copyText(s)).then(function (ok) {
+      toast(ok ? (okMsg || '글을 복사했습니다') : '복사하지 못했습니다 — 글을 길게 눌러 직접 선택해 주세요');
+      return ok;
+    });
+  }
+  /* 말풍선 본문 — 글이 있으면 그 글, 글 없이 파일만 있으면 파일 내용(있으면)이나 파일 이름 */
+  function msgCopyText(m) {
+    if (!m) return '';
+    const body = String(m.text || '').trim();
+    if (body) return body;
+    const files = msgFiles(m);
+    const withText = files.filter(function (f) { return String(f.textPreview || '').trim(); });
+    if (withText.length) return withText.map(function (f) { return String(f.textPreview).trim(); }).join('\n\n');
+    if (files.length) return files.map(function (f) { return '📎 ' + f.name; }).join('\n');
+    const pics = msgImages(m);
+    if (pics.length) return '(사진 ' + pics.length + '장)';
+    return '';
+  }
+  function copyChatMsg(id) {
+    const m = findMsg(id);
+    if (!m) { toast('복사할 글을 찾지 못했습니다'); return; }
+    copyPlain(msgCopyText(m), '글을 복사했습니다');
+  }
+  /* 카페 보드 카드 — 제목·상태·작성자·게시판·키워드·URL 을 한 글 덩어리로 */
+  function cafeCopyText(it) {
+    if (!it) return '';
+    const lines = [];
+    if (it.title) lines.push(String(it.title));
+    const meta = [it.status, it.author, it.board].filter(function (v) { return String(v || '').trim(); });
+    if (meta.length) lines.push(meta.join(' · '));
+    if (Array.isArray(it.keywords) && it.keywords.length) lines.push(it.keywords.map(function (k) { return '#' + k; }).join(' '));
+    if (it.url) lines.push(String(it.url));
+    return lines.join('\n');
+  }
+  /* 작업실 카드 — 일감 이름·담당·결과 요약·결과 링크 */
+  function taskCopyText(t) {
+    if (!t) return '';
+    const lines = [];
+    if (t.title) lines.push(String(t.title));
+    if (t.assignee) lines.push('담당: ' + t.assignee);
+    if (t.resultSummary) lines.push(String(t.resultSummary));
+    if (t.link) lines.push(String(t.link));
+    return lines.join('\n');
   }
 
   /* ───────────── 🗺️ 회의실 미니 맵 · ⛶ 카톡 크게 보기 ───────────── */
@@ -4581,6 +4638,8 @@
     if (bigBtn) bigBtn.addEventListener('click', function () { setBigChat(!bigChat); });
 
     if ($('#chatLog')) $('#chatLog').addEventListener('click', function (e) {
+      const cp = e.target.closest('[data-copymsg]');
+      if (cp) { e.preventDefault(); copyChatMsg(cp.dataset.copymsg); return; }
       const im = e.target.closest('[data-img]');
       if (im) { e.preventDefault(); openLightbox(im.dataset.img, im.dataset.idx || 0); return; }
       const fv = e.target.closest('[data-fileview]');
@@ -4645,6 +4704,12 @@
     });
     const cl = $('#cafeList');
     if (cl) cl.addEventListener('click', function (e) {
+      const cc = e.target.closest('[data-ccopy]');
+      if (cc) {
+        const item = (doc.cafe || []).filter(function (x) { return x.id === cc.dataset.ccopy; })[0];
+        copyPlain(cafeCopyText(item), '카페 글 정보를 복사했습니다');
+        return;
+      }
       const ed = e.target.closest('[data-cedit]');
       if (ed) { editCafe(ed.dataset.cedit); return; }
       const tg = e.target.closest('[data-ctoggle]');
@@ -4886,6 +4951,11 @@
     if (fClose) fClose.addEventListener('click', closeFileView);
     const fDown = $('#fmDown');
     if (fDown) fDown.addEventListener('click', function () { if (fmKey) downloadMsgFile(fmKey); });
+    const fCopy = $('#fmCopy');
+    if (fCopy) fCopy.addEventListener('click', function () {
+      const hit = msgFileAt(fmKey);
+      copyPlain(hit && hit.f ? String(hit.f.textPreview || '') : '', '파일 글을 복사했습니다');
+    });
     const fModal = $('#fileModal');
     if (fModal) fModal.addEventListener('click', function (e) { if (e.target === fModal) closeFileView(); });
     /* 라이트박스가 열려 있으면 ← → 로 사진을 넘긴다 */
@@ -5020,6 +5090,11 @@
       renderWork();
     });
     $('#board').addEventListener('click', function (e) {
+      const ct = e.target.closest('[data-copytask]');
+      if (ct) {
+        copyPlain(taskCopyText(doc.tasks.find(function (x) { return x.id === ct.dataset.copytask; })), '일감을 복사했습니다');
+        return;
+      }
       const mv = e.target.closest('[data-move]');
       const dl = e.target.closest('[data-del]');
       const lk = e.target.closest('[data-link]');
