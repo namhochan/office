@@ -1596,7 +1596,8 @@
         return {
           id: r.id, name: r.name, style: styleOf(r), consonant: r.consonant, color: r.color, exp: r.exp,
           x: r.x, y: r.y, area: r.area, seat: r.seat || '', status: r.status, at: r.lastAt, off: true,
-          st: (t - (r.lastAt || 0) < WATCH_POLL_MS) ? 'watch' : 'away'
+          /* 대표님은 감시 대상이 아니므로 최근에 다녀가도 '자리비움'으로 둔다 */
+          st: (!isBoss(r.name) && t - (r.lastAt || 0) < WATCH_POLL_MS) ? 'watch' : 'away'
         };
       });
     online.forEach(function (p) { p.st = 'online'; });
@@ -1787,7 +1788,7 @@
     if ($('#recentCount')) $('#recentCount').textContent = String(rec.length);
     if (rl) {
       rl.innerHTML = rec.length ? rec.map(function (r) {
-        const st = (Date.now() - (r.lastAt || 0) < WATCH_POLL_MS) ? 'watch' : 'away';
+        const st = (!isBoss(r.name) && Date.now() - (r.lastAt || 0) < WATCH_POLL_MS) ? 'watch' : 'away';
         const times = memberTimesHTML({ at: r.lastAt, name: r.name });
         return '<li class="recent-' + st + '" title="' + esc(timesTitle({ at: r.lastAt, name: r.name })) + '">' +
           '<span class="ava">' + avatarSVG(charParts(r), 30) + '</span>' +
@@ -1807,7 +1808,7 @@
     const n = liveMembers().length;
     const t = Date.now();
     const watching = (doc.roster || []).filter(function (r) {
-      return r && r.name && t - (r.lastAt || 0) >= PRESENCE_TTL && t - (r.lastAt || 0) < WATCH_POLL_MS;
+      return r && r.name && !isBoss(r.name) && t - (r.lastAt || 0) >= PRESENCE_TTL && t - (r.lastAt || 0) < WATCH_POLL_MS;
     }).length;
     el.textContent = '지금 ' + n + '명 접속' + (watching ? ' · 감시 대기 ' + watching + '명' : '') +
       ' · 메시지는 접속한 모든 피클 화면에 즉시 나타납니다';
