@@ -923,6 +923,7 @@
   function preservePinnedOnPurge(goneIds) {
     const n = doc.notice;
     if (!n || !n.text) return 0;
+    if (n.kept) return 0;   // 이미 안건에 보존해 둔 공지 — 같은 사본을 또 만들지 않는다
     if (n.msgId && !goneIds.has(String(n.msgId))) return 0;
     let saved = 0;
     const pid = 'pk_' + String(n.msgId || n.id || 'notice');
