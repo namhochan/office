@@ -340,7 +340,8 @@
     if (!n || typeof n !== 'object' || !n.text) return null;
     return {
       id: String(n.id || 'n'), msgId: n.msgId ? String(n.msgId) : '',
-      text: String(n.text).slice(0, 400), nick: n.nick || '피클', by: n.by || '', at: n.at || 0
+      text: String(n.text).slice(0, 400), nick: n.nick || '피클', by: n.by || '', at: n.at || 0,
+      kept: !!n.kept, keptAt: Number(n.keptAt) || 0
     };
   }
   function normLock(l) {
@@ -926,7 +927,8 @@
     if (n.kept) return 0;   // 이미 안건에 보존해 둔 공지 — 같은 사본을 또 만들지 않는다
     if (n.msgId && !goneIds.has(String(n.msgId))) return 0;
     let saved = 0;
-    const pid = 'pk_' + String(n.msgId || n.id || 'notice');
+    /* 같은 공지는 몇 번을 비워도 사본이 하나만 남도록 공지 id 로 고정한다 */
+    const pid = 'pk_' + String(n.id || n.msgId || 'notice');
     if (!(doc.pins || []).some(function (p) { return p && p.id === pid; })) {
       const p = {
         id: pid, text: clipTextKeep(n.text, 300) + ' (비우기 보관 · ' + nowStr(n.at) + ')',
