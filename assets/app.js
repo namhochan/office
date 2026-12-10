@@ -51,6 +51,10 @@
   const STALE_KEEP_MS = 60 * 60000;   // 이 시간 넘은 접속 기록은 명단에서도 자동 정리
   const CHAT_MAX = 150;       // 채팅 자동 보관 상한 — 넘으면 가장 오래된 글부터 자동 정리
   const CHAT_KEEP = 30;       // 🧹 '최근 N개만 남기기' 기본 보관 수
+  const CHAT_SHOW_INIT = 30;  // 회의실에 처음 그려 주는 글 수 — 나머지는 '이전 대화 더 보기'
+  const CHAT_SHOW_STEP = 30;  // '더 보기' 한 번에 더 그리는 글 수
+  const WATCH_POLL_MS = 7 * 60000;   // 마지막 하트비트가 이 안이면 '감시 대기 중(5분 주기)'
+  const TASK_WAIT_MS = 10 * 60000;   // 일감 배정·진행 후 이만큼 응답이 없으면 '대기' 배지
   const CHAT_DEL_MAX = 300;   // 지운 글 표시(다른 화면에서 되살아나지 않게) 보관 수
   const CHAT_TEXT_MAX = 30000; // 회의실 글자 수 상한 (여러 줄 지원 · 2만 자대 프롬프트 파일 본문도 통째로 붙여넣기)
   const ROSTER_MAX = 60;      // 최근 다녀간 피클 보관 수
@@ -576,6 +580,18 @@
   };
   let statePublishTimer = null;
   let lastStateJSON = '';
+  let lastSyncAt = 0;          // 마지막으로 서버 상태를 받은 시각 — 회의실 상단 '동기화' 표시
+
+  function paintSyncNote() {
+    const el = $('#syncNote');
+    if (!el) return;
+    if (!lastSyncAt) { el.hidden = true; return; }
+    el.hidden = false;
+    const txt = '동기화 ' + nowStr(lastSyncAt) + ' · ' + agoStr(lastSyncAt);
+    if (el.textContent !== txt) el.textContent = txt;
+    el.title = '서버에서 마지막으로 받은 시각 ' + new Date(lastSyncAt).toLocaleString('ko-KR');
+  }
+  function markSync() { lastSyncAt = Date.now(); paintSyncNote(); }
 
   function setStatus(state, text) {
     net.status = state;
@@ -711,13 +727,15 @@
       const es = new EventSource(path);
       es.addEventListener('put', function (ev) {
         fb.online = true; setStatus('online', '실시간 연결됨 · Firebase');
+        markSync();
         try { const d = JSON.parse(ev.data); onPut(d.path || '/', d.data); } catch (e) { /* */ }
       });
       if (onPatch) es.addEventListener('patch', function (ev) {
+        markSync();
         try { const d = JSON.parse(ev.data); onPatch(d.path || '/', d.data); } catch (e) { /* */ }
       });
       es.addEventListener('keep-alive', function () { /* */ });
-      es.onopen = function () { fb.online = true; setStatus('online', '실시간 연결됨 · Firebase'); };
+      es.onopen = function () { fb.online = true; setStatus('online', '실시간 연결됨 · Firebase'); markSync(); };
       es.onerror = function () { fb.online = false; setStatus('offline', 'Firebase 재연결 중…'); };
       return es;
     } catch (e) { setStatus('offline', 'Firebase 연결 실패'); return null; }
@@ -812,6 +830,29 @@
       }).catch(function (err) { dbWriteFail(method, p, (err && err.message) || 'network'); });
     } catch (e) { dbWriteFail(method, p, 'exception'); }
   }
+  function fbWriteAsync(method, p, body) {
+    if (net.mode !== 'firebase' || !fb.url) return Promise.reject(new Error('DB 미연결 (MQTT 모드)'));
+    let opts;
+    try {
+      opts = body === undefined
+        ? { method: method }
+        : { method: method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    } catch (e) { return Promise.reject(e); }
+    return fetch(fbUrl(p), opts).then(function (res) {
+      if (!res.ok) { dbWriteFail(method, p, res.status); throw new Error('HTTP ' + res.status); }
+      return true;
+    }, function (err) {
+      dbWriteFail(method, p, (err && err.message) || 'network');
+      throw err;
+    });
+  }
+  function fbGet(p) {
+    if (net.mode !== 'firebase' || !fb.url) return Promise.reject(new Error('DB 미연결 (MQTT 모드)'));
+    return fetch(fbUrl(p), { headers: { Accept: 'application/json' } }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    });
+  }
   function fbPutPath(p, val) { fbWrite('PUT', p, val); }
   function fbPatchPath(p, obj) { fbWrite('PATCH', p, obj); }
   function fbDelPath(p) { fbWrite('DELETE', p); }
@@ -843,6 +884,66 @@
   function dbDelItem(coll, id) {
     const map = { chat: 'chatMap', pins: 'pinsMap', tasks: 'tasksMap', cafeBoard: 'cafeBoardMap' }[coll];
     if (map && id) fbDelPath('/state/' + map + '/' + encodeURIComponent(id) + '.json');
+  }
+
+  /* ───────────── 🗄️ 비우기 전 보관(state/archive) ─────────────
+     회의실 글을 지우기 전에 서버 보관함에 먼저 올리고, 올라간 것을 확인한 뒤에만 지운다.
+     사진·파일 원본(base64)은 보관함을 무겁게 하므로 빼고, 개수·이름만 함께 남긴다. */
+  function archiveLite(m) {
+    const out = {
+      id: m.id, nick: m.nick || '', by: m.by || '', at: m.at || 0, kind: m.kind || '',
+      text: clipTextKeep(m.text || '', 4000)
+    };
+    if (m.reply && m.reply.text) out.reply = { nick: m.reply.nick || '', text: clipText(m.reply.text, 200) };
+    const pics = msgImages(m);
+    if (pics.length) out.picCount = pics.length;
+    const files = msgFiles(m);
+    if (files.length) out.files = files.map(function (f) { return { name: f.name, size: f.size || 0, mime: f.mime || '' }; });
+    return out;
+  }
+  /* 보관함에 올리고 count 를 되읽어 실제 저장을 확인한다 (실패하면 예외) */
+  async function archiveChat(reason, msgs) {
+    const list = (msgs || []).filter(Boolean);
+    if (!list.length) return { id: '', count: 0 };
+    if (net.mode !== 'firebase' || !fb.url) throw new Error('Firebase 미연결 — 보관할 수 없습니다');
+    const t = Date.now();
+    const id = 'ar' + t.toString(36) + Math.random().toString(36).slice(2, 6);
+    const payload = {
+      v: 1, id: id, at: t, by: (me && me.name) || '', room: ROOM, reason: String(reason || 'purge'),
+      count: list.length,
+      messages: list.map(archiveLite).sort(function (a, b) { return (a.at || 0) - (b.at || 0); })
+    };
+    const path = '/state/archive/chat/' + id;
+    await fbWriteAsync('PUT', path + '.json', payload);
+    const got = await fbGet(path + '/count.json');
+    if (Number(got) !== list.length) throw new Error('보관 확인 불일치 (' + got + '/' + list.length + ')');
+    return { id: id, count: list.length, path: 'state/archive/chat/' + id };
+  }
+  /* 📌 비우기 직전 — 공지·고정 결정이 글과 함께 사라지지 않게 안건 목록에 사본을 남긴다 */
+  function preservePinnedOnPurge(goneIds) {
+    const n = doc.notice;
+    if (!n || !n.text) return 0;
+    if (n.msgId && !goneIds.has(String(n.msgId))) return 0;
+    let saved = 0;
+    const pid = 'pk_' + String(n.msgId || n.id || 'notice');
+    if (!(doc.pins || []).some(function (p) { return p && p.id === pid; })) {
+      const p = {
+        id: pid, text: clipTextKeep(n.text, 300) + ' (비우기 보관 · ' + nowStr(n.at) + ')',
+        nick: n.nick || '피클', by: n.by || '', at: Date.now(), kept: true
+      };
+      doc.pins.push(p);
+      dbPinPut(p);
+      saved++;
+    }
+    /* 공지 배너는 글을 지워도 문구로 남긴다 — msgId 를 떼어 '지워진 글 공지'로 풀리지 않게 */
+    if (n.msgId) {
+      n.msgId = '';
+      n.kept = true;
+      n.keptAt = Date.now();
+      doc.notice = n;
+      if (net.mode === 'firebase') fbPutPath('/state/notice.json', n);
+    }
+    return saved;
   }
 
   /* ───────────── 들어온 델타 반영 ───────────── */
@@ -1334,6 +1435,57 @@
     return Math.floor(d / 2592000000) + '개월 전';
   }
 
+  /* ───────────── 접속 상태 · 하트비트 ─────────────
+     5분 감시로 도는 피클은 하트비트(24초)가 빠져 곧바로 '자리비움'처럼 보인다.
+     마지막 흔적이 감시 주기 안이면 '감시 대기 중(5분 주기)'로 따로 보여 준다. */
+  const PRESENCE_LABEL = { online: '접속 중', watch: '감시 대기 중(5분 주기)', away: '자리비움' };
+  function presenceState(p) {
+    const t = Date.now();
+    const hb = (p && p.at) || 0;
+    const seen = (p && (p.lastAt || p.at)) || 0;
+    if (t - hb < PRESENCE_TTL) return 'online';
+    if (t - seen < WATCH_POLL_MS) return 'watch';
+    return 'away';
+  }
+  /* 그 피클이 마지막으로 방에 흔적을 남긴 시각(회의실 글·일감 갱신) — '마지막 확인' */
+  function lastActOf(name) {
+    const k = nickKeyOf(name);
+    if (!k) return 0;
+    let t = 0;
+    (doc.chat || []).forEach(function (m) {
+      if (!m || m.kind === 'sys') return;
+      if (nickKeyOf(m.nick) === k) t = Math.max(t, m.at || 0);
+    });
+    (doc.tasks || []).forEach(function (x) {
+      if (x && nickKeyOf(x.assignee) === k) t = Math.max(t, x.updatedAt || 0);
+    });
+    return t;
+  }
+  function hbText(t) { return t ? agoStr(t) : '기록 없음'; }
+  function memberTimesHTML(p) {
+    const hb = (p && p.at) || 0;
+    const chk = Math.max(hb, lastActOf(p && p.name));
+    return '하트비트 ' + hbText(hb) + ' · 확인 ' + hbText(chk || 0);
+  }
+  function timesTitle(p) {
+    const hb = (p && p.at) || 0;
+    const chk = Math.max(hb, lastActOf(p && p.name));
+    const fmt = function (t) { return t ? new Date(t).toLocaleString('ko-KR') : '기록 없음'; };
+    return '마지막 하트비트 ' + fmt(hb) + ' · 마지막 확인(회의실 글·일감) ' + fmt(chk);
+  }
+  /* 🎯 감시 지시문 — 무응답·오프라인 피클 채팅창에 그대로 붙여 넣는 한 줄 */
+  function watchInstruction(name) {
+    const who = String(name || '').trim();
+    return '@' + who + ' [비서실 감시] 5분마다 https://namhochan.github.io/office/?room=' + ROOM +
+      ' 회의실을 확인해 주세요. Firebase state/chatMap?shallow=true 로 새 글 키를 받고 state/chatMap/<키>.json 의 글 중 @' + who +
+      ' 앞으로 온 것에만 답한 뒤, 처리한 키는 다시 답하지 않게 남겨 주세요. 맡은 일감이 10분 넘게 조용하면 지금 상황을 회의실에 남겨 주세요.';
+  }
+  function copyWatchText(name) {
+    const who = String(name || '').trim();
+    if (!who) return;
+    copyPlain(watchInstruction(who), who + ' 감시 지시문을 복사했습니다 — ' + who + ' 채팅창에 붙여 넣으세요');
+  }
+
   /* 같은 구역에 모인 피클은 구역의 실제 의자·소파 자리에 앉고,
      좌석 수보다 많으면 그 구역 바닥에 겹치지 않게 미세 분산한다. */
   function layoutChars(list) {
@@ -1440,9 +1592,11 @@
       .map(function (r) {
         return {
           id: r.id, name: r.name, style: styleOf(r), consonant: r.consonant, color: r.color, exp: r.exp,
-          x: r.x, y: r.y, area: r.area, seat: r.seat || '', status: r.status, at: r.lastAt, off: true
+          x: r.x, y: r.y, area: r.area, seat: r.seat || '', status: r.status, at: r.lastAt, off: true,
+          st: (t - (r.lastAt || 0) < WATCH_POLL_MS) ? 'watch' : 'away'
         };
       });
+    online.forEach(function (p) { p.st = 'online'; });
     return { online: online, all: online.concat(offline) };
   }
 
@@ -1468,7 +1622,9 @@
         charEls.set(p.id, el);
       }
       el.classList.toggle('me', p.id === clientId);
-      el.classList.toggle('off', !!p.off);
+      const st = p.st || (p.off ? presenceState(p) : 'online');
+      el.classList.toggle('off', st === 'away');
+      el.classList.toggle('watch', st === 'watch');
       const parts = charParts(p);
       const sig = parts.style + parts.color + parts.exp;
       if (el.dataset.sig !== sig) {
@@ -1485,11 +1641,12 @@
       /* 말풍선은 짧게 — '회의실 · 코드 검수' → '코드 검수' (구역은 이름표/배지가 알려 준다) */
       const baseLabel = (p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area || areaOf(p.x, p.y)] || '대기 중'))
         .replace(/^(대표실|회의실|작업실|라운지|휴게존)\s*·\s*/, '');
-      const label = p.off ? ('자리비움 · ' + agoStr(p.at)) : baseLabel;
+      const label = st === 'away' ? ('자리비움 · ' + agoStr(p.at)) : (st === 'watch' ? PRESENCE_LABEL.watch : baseLabel);
       const bub = $('.bubble', el);
       // 자리비운 피클은 이름표에만 시간을 붙이고 말풍선은 숨겨 지도가 겹쳐 보이지 않게 한다
-      bub.hidden = !!p.off;
-      const tag = p.off ? ((p.name || '피클') + ' · ' + agoStr(p.at)) : (p.name || '피클');
+      bub.hidden = st === 'away';
+      const tag = st === 'online' ? (p.name || '피클')
+        : ((p.name || '피클') + ' · ' + (st === 'watch' ? '감시 대기' : agoStr(p.at)));
       if (bub.textContent !== label) bub.textContent = label;
       bub.title = label;
       const bossNow = isBoss(p.name);
@@ -1499,7 +1656,9 @@
       if (crownEl) crownEl.hidden = !bossNow;
       el.classList.toggle('boss', bossNow);
       el.classList.toggle('ai', aiNow);
-      el.title = (aiNow ? '🤖 AI 비서 · ' : (bossNow ? '👑 대표 · ' : '')) + (p.name || '피클') + ' · ' + label;
+      el.title = (aiNow ? '🤖 AI 비서 · ' : (bossNow ? '👑 대표 · ' : '')) + (p.name || '피클') + ' · ' + label +
+        ' · ' + memberTimesHTML(p) + '\n(' + timesTitle(p) + ')';
+      el.dataset.st = st;
       const say = sayMap.get(p.id);
       const sayEl = $('.say', el);
       if (say && say.until > Date.now()) {
@@ -1610,10 +1769,11 @@
     ul.innerHTML = list.map(function (p) {
       const mine = p.id === clientId;
       const st = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area] || '대기 중');
-      return '<li class="' + (mine ? 'me' : '') + '">' +
+      return '<li class="' + (mine ? 'me' : '') + '" title="' + esc(timesTitle(p)) + '">' +
         '<span class="ava">' + avatarSVG(p, 30) + '</span>' +
         '<span class="who"><b>' + aiMark(p) + crownHTML(p.name) + esc(p.name || '피클') + (mine ? ' (나)' : '') + aiPill(p) + rolePill(p.name) +
-          '</b><small>' + esc(st) + '</small></span>' +
+          '</b><small>' + esc(st) + ' · ' + esc(memberTimesHTML(p)) + '</small></span>' +
+        (mine || isBoss(p.name) ? '' : '<button class="pw-copy" type="button" data-watchcopy="' + esc(p.name) + '" title="' + esc(p.name) + ' 채팅창에 붙여 넣을 감시 지시문을 복사">📋</button>') +
         '</li>';
     }).join('') +
       (list.length <= 1
@@ -1624,10 +1784,13 @@
     if ($('#recentCount')) $('#recentCount').textContent = String(rec.length);
     if (rl) {
       rl.innerHTML = rec.length ? rec.map(function (r) {
-        return '<li>' +
+        const st = (Date.now() - (r.lastAt || 0) < WATCH_POLL_MS) ? 'watch' : 'away';
+        const times = memberTimesHTML({ at: r.lastAt, name: r.name });
+        return '<li class="recent-' + st + '" title="' + esc(timesTitle({ at: r.lastAt, name: r.name })) + '">' +
           '<span class="ava">' + avatarSVG(charParts(r), 30) + '</span>' +
           '<span class="who"><b>' + aiMark(r) + crownHTML(r.name) + esc(r.name || '피클') + aiPill(r) + rolePill(r.name) +
-            '</b><small>자리비움 · ' + agoStr(r.lastAt) + '</small></span>' +
+            '</b><small>' + (st === 'watch' ? PRESENCE_LABEL.watch : '자리비움') + ' · ' + esc(times) + '</small></span>' +
+          (isBoss(r.name) ? '' : '<button class="pw-copy" type="button" data-watchcopy="' + esc(r.name) + '" title="' + esc(r.name) + ' 채팅창에 붙여 넣을 감시 지시문을 복사">📋</button>') +
           '</li>';
       }).join('') : '<li class="empty-recent"><span class="who"><b>아직 없습니다</b><small>한 번 입장한 피클은 여기에 남습니다</small></span></li>';
     }
@@ -1639,7 +1802,22 @@
     const el = $('#presenceLine');
     if (!el) return;
     const n = liveMembers().length;
-    el.textContent = '지금 ' + n + '명 접속 · 메시지는 접속한 모든 피클 화면에 즉시 나타납니다';
+    const t = Date.now();
+    const watching = (doc.roster || []).filter(function (r) {
+      return r && r.name && t - (r.lastAt || 0) >= PRESENCE_TTL && t - (r.lastAt || 0) < WATCH_POLL_MS;
+    }).length;
+    el.textContent = '지금 ' + n + '명 접속' + (watching ? ' · 감시 대기 ' + watching + '명' : '') +
+      ' · 메시지는 접속한 모든 피클 화면에 즉시 나타납니다';
+  }
+  /* 감시 지시문 복사 — 사이드 명단·작업실 카드·맵 명단 공통 (위임 처리) */
+  function initWatchCopy() {
+    document.addEventListener('click', function (e) {
+      const b = e.target.closest('[data-watchcopy]');
+      if (!b) return;
+      e.preventDefault();
+      e.stopPropagation();
+      copyWatchText(b.dataset.watchcopy);
+    });
   }
 
   /* ───────────── 알림: 멘션 · 새 글 · 새 안건 ───────────── */
@@ -1746,6 +1924,11 @@
     });
     if (!fresh.length) return;
     const away = !$('#view-meeting').classList.contains('is-active');
+    const log = $('#chatLog');
+    if (!away && log && !chatAtBottom(log)) {
+      chatNewCount += fresh.length;
+      paintNewChip();
+    }
     const isForMe = function (m) { return mentionsMe(m.text) || (m.reply && m.reply.by === clientId) || (m.reply && me && m.reply.nick === me.name); };
     let mCount = 0;
     fresh.forEach(function (m) { if (isForMe(m)) mCount++; });
@@ -2106,27 +2289,56 @@
     saveLocal(); renderChat(); publishState(60);
     toast('메시지 1개를 지웠습니다');
   }
-  function keepRecentChat(n) {
+  async function keepRecentChat(n) {
     if (!me) { openOnboard(true); return; }
     const keep = clamp(parseInt(n, 10) || CHAT_KEEP, 1, CHAT_MAX);
     const sorted = doc.chat.slice().sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
     const drop = sorted.length - keep;
     if (drop <= 0) { toast('이미 최근 ' + keep + '개 이하입니다'); return; }
-    tombstoneChat(sorted.slice(0, drop).map(function (m) { return m.id; }));
-    saveLocal(); renderChat(); publishState(60);
-    toast('오래된 메시지 ' + drop + '개를 정리했습니다 · 최근 ' + keep + '개만 남았습니다', 3400);
+    const gone = sorted.slice(0, drop);
+    let res;
+    try {
+      toast('🗄️ 지울 글 ' + gone.length + '개를 보관함에 먼저 올리는 중…', 2500);
+      res = await archiveChat('keep-' + keep, gone);
+    } catch (err) {
+      toast('⚠️ 보관에 실패해 비우지 않았습니다 — ' + ((err && err.message) || '오류') + ' · 잠시 뒤 다시 해 주세요', 7000);
+      return;
+    }
+    const goneIds = new Set(gone.map(function (m) { return String(m.id); }));
+    const keptPins = preservePinnedOnPurge(goneIds);
+    tombstoneChat(gone.map(function (m) { return m.id; }));
+    chatShown = keep;
+    saveLocal(); renderChat(); renderPins(); publishState(60);
+    toast('오래된 메시지 ' + drop + '개를 보관하고 정리했습니다 · 최근 ' + keep + '개만 남았습니다' +
+      (res.id ? ' · 보관 ' + res.id : '') + (keptPins ? ' · 📌 공지 ' + keptPins + '건은 안건에 보존' : ''), 4600);
   }
-  function clearChatRoom() {
+  async function clearChatRoom() {
     if (!me) { openOnboard(true); return; }
     if (!doc.chat.length) { toast('이미 비어 있는 회의실입니다'); return; }
     const n = doc.chat.length;
-    tombstoneChat(doc.chat.map(function (m) { return m.id; }));
+    const gone = doc.chat.slice();
+    let res;
+    try {
+      toast('🗄️ 대화 ' + gone.length + '개를 보관함에 먼저 올리는 중…', 2500);
+      res = await archiveChat('clear-all', gone);
+    } catch (err) {
+      toast('⚠️ 보관에 실패해 비우지 않았습니다 — ' + ((err && err.message) || '오류') + ' · 잠시 뒤 다시 해 주세요', 7000);
+      return;
+    }
+    const goneIds = new Set(gone.map(function (m) { return String(m.id); }));
+    const keptPins = preservePinnedOnPurge(goneIds);
+    tombstoneChat(gone.map(function (m) { return m.id; }));
     const t = Date.now();
-    const sys = { id: rid('m'), kind: 'sys', text: (me.name + ' 님이 회의실 대화 ' + n + '개를 비웠습니다'), at: t, rev: t };
+    const sys = {
+      id: rid('m'), kind: 'sys', at: t, rev: t,
+      text: (me.name + ' 님이 회의실 대화 ' + n + '개를 비웠습니다 (보관함 ' + res.id + ')' +
+        (keptPins ? ' · 📌 공지 ' + keptPins + '건은 안건에 보존' : ''))
+    };
     doc.chat.push(sys);
     seenChat.add(sys.id);
-    saveLocal(); renderChat(); renderNotice(); dbChatPut(sys); publishState(60);
-    toast('회의실 대화를 비웠습니다', 3000);
+    chatShown = CHAT_SHOW_INIT;
+    saveLocal(); renderChat(); renderNotice(); renderPins(); dbChatPut(sys); publishState(60);
+    toast('회의실 대화 ' + n + '개를 보관하고 비웠습니다 · 보관 ' + res.id, 4200);
   }
 
   /* ───────────── 회의실 필터: 전체 / @내 멘션·@모두 · 🔍 검색 · 작성자 ───────────── */
@@ -2210,10 +2422,34 @@
     el.textContent = (chatFilter === 'mine' ? '@내 멘션 ' : '') + list.length + '건 / 전체 ' + doc.chat.length + '건';
   }
 
-  function renderChat() {
+  let chatShown = CHAT_SHOW_INIT;   // 지금 회의실에 그려 둔 글 수 (최근 N개 + 「이전 대화 더 보기」)
+  let chatNewCount = 0;            // 위로 올려 둔 사이 도착한 새 글 수
+  let chatViewMarkAt = 0;          // 마지막으로 회의실 맨 아래를 보고 있던 시각
+  function chatFiltering() { return !!hiQuery() || !!chatAuthor || chatFilter === 'mine'; }
+  function chatAtBottom(log) {
+    return !log || (log.scrollHeight - log.scrollTop - log.clientHeight < 90);
+  }
+  function paintNewChip() {
+    const chip = $('#chatNewChip');
+    if (!chip) return;
+    chip.hidden = chatNewCount <= 0;
+    const n = $('#chatNewN');
+    if (n) n.textContent = String(chatNewCount);
+  }
+  function scrollChatBottom() {
+    const log = $('#chatLog');
+    if (log) log.scrollTop = log.scrollHeight;
+    chatViewMarkAt = Date.now();
+    chatNewCount = 0;
+    paintNewChip();
+  }
+
+  function renderChat(opts) {
     const log = $('#chatLog');
     if (!log) return;
-    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
+    const o = opts || {};
+    if (!chatViewMarkAt) chatViewMarkAt = Date.now();   // 처음 열 때 이전 글을 '새 글'로 세지 않는다
+    const wasBottom = chatAtBottom(log);
     paintFilter(); paintAuthorOptions();
     const list = filteredChat();
     paintSearchCount(list);
@@ -2228,9 +2464,29 @@
         '<br>검색어·작성자 필터를 지우면 모든 대화를 볼 수 있습니다.</p>';
       return;
     } else {
-      log.innerHTML = list.map(chatMsgHTML).join('');
+      /* 대화가 많아도 화면이 무거워지지 않게 최근 30개만 먼저 그리고,
+         이전 글은 「이전 대화 더 보기」로 불러온다 (검색·@멘션 필터에는 전부 보여 준다). */
+      const filtering = chatFiltering();
+      const total = list.length;
+      const shown = filtering ? total : Math.max(CHAT_SHOW_STEP, Math.min(chatShown, total));
+      const visible = filtering ? list : list.slice(Math.max(0, total - shown));
+      const hidden = total - visible.length;
+      log.innerHTML = (hidden > 0
+        ? '<button class="chat-more" type="button" data-more="1">↑ 이전 대화 더 보기 (' + hidden + '건)</button>'
+        : '') + visible.map(chatMsgHTML).join('');
     }
-    if (nearBottom) log.scrollTop = log.scrollHeight;
+    if (o.keepScroll) return;
+    if (wasBottom) scrollChatBottom();
+  }
+  /* 「이전 대화 더 보기」 — 보던 자리를 유지한 채 위에 이전 글을 붙인다 */
+  function moreChat() {
+    const log = $('#chatLog');
+    if (!log) return;
+    const before = log.scrollHeight;
+    const top = log.scrollTop;
+    chatShown += CHAT_SHOW_STEP;
+    renderChat({ keepScroll: true });
+    log.scrollTop = top + (log.scrollHeight - before);
   }
   function setChatFilter(v) {
     chatFilter = v === 'mine' ? 'mine' : 'all';
@@ -2958,6 +3214,10 @@
       const tag = '@' + replyTo.nick;
       if (body && String(body).toLowerCase().indexOf(tag.toLowerCase()) < 0) msg.text = tag + ' ' + body;
     }
+    /* 내가 마지막으로 맨 아래를 보고 있던 뒤에 온 글 — 보내기 전에 함께 알려 준다 */
+    const unseen = doc.chat.filter(function (m) {
+      return m && m.kind !== 'sys' && m.by !== clientId && (m.at || 0) > chatViewMarkAt;
+    });
     /* 📝 초안 모드 — 다음 글에 [초안] 표시를 붙이고 검수 AI 2명에게 검토를 요청한다 */
     if (draftMode) {
       msg.draft = true;
@@ -2970,6 +3230,10 @@
     clearReply();
     clearAttach();
     saveLocal(); renderChat();
+    scrollChatBottom();
+    if (unseen.length) {
+      toast('그 사이 새 메시지 ' + unseen.length + '건이 왔습니다 — 내 글과 함께 아래에 반영했습니다', 4200);
+    }
     /* 글 한 건만 자기 경로에 원자적으로 쓴다 — 다른 피클의 동시 입력과 섞이지 않는다 */
     dbChatPut(msg);
     publishState(60);
@@ -3156,6 +3420,28 @@
       const label = elapsedText(el.dataset.since);
       if (span.textContent !== label) span.textContent = label;
     });
+    /* ⏳ 대기 배지·마지막 응답 시각도 시간이 흐르면 함께 갱신 */
+    $$('.ai-state.wait[data-wait]').forEach(function (el) {
+      const m = el.querySelector('.wait-m');
+      if (m) m.textContent = elapsedText(el.dataset.wait);
+    });
+    $$('.t-last[data-last]').forEach(function (el) {
+      const a = el.querySelector('.last-ago');
+      if (a) a.textContent = agoStr(el.dataset.last);
+    });
+  }
+  /* ⏳ 일감 응답 대기 — 배정·진행 중인데 10분 넘게 조용하면 '대기' 배지 + 감시 지시문 복사 */
+  function waitBadgeHTML(t, col, hasWho) {
+    if (!hasWho || (col !== 'doing' && col !== 'todo')) return '';
+    /* 오늘 할 일 칸은 '넘겨받아 배정된' 일감만 본다 — 옛날에 이름만 적어 둔 일감까지 대기로 뜨면 보드가 시끄럽다 */
+    if (col === 'todo' && !(t.assignedAt || t.aiStatus === 'assigned')) return '';
+    const last = Math.max(t.startedAt || 0, t.assignedAt || 0, t.updatedAt || 0);
+    if (!last || Date.now() - last < TASK_WAIT_MS) return '';
+    if (sameNick(t.assignee, BOSS_NAME)) return '';   // 대표님 몫은 감시 지시문 대상이 아니다
+    return '<span class="ai-state wait" data-wait="' + last + '" title="마지막 응답·갱신 ' + agoStr(last) + ' · 10분 넘게 응답이 없습니다">' +
+        '⏳ 대기 <span class="wait-m">' + elapsedText(last) + '</span></span>' +
+      '<button class="chip watchcopy" type="button" data-watchcopy="' + esc(t.assignee) + '" title="' + esc(t.assignee) +
+        ' 채팅창에 붙여 넣을 감시 지시문을 복사합니다">📋 감시 지시문</button>';
   }
   function renderWork() {
     const cols = { todo: [], doing: [], done: [] };
@@ -3182,15 +3468,22 @@
         const aiState = (function () {
           const who = String(t.assignee || '').trim();
           const since = t.startedAt || t.updatedAt || Date.now();
+          const wait = waitBadgeHTML(t, k, hasWho);
           if (k === 'doing' && (t.aiStatus === 'doing' || t.aiStatus === 'assigned' || t.autoAssign)) {
-            return '<span class="ai-state doing pulse" data-since="' + since + '" title="실행 시작 시각">🔄 ' +
+            return wait + '<span class="ai-state doing pulse" data-since="' + since + '" title="실행 시작 시각">🔄 ' +
               (who ? esc(who) + ' ' : '') + '진행 중 · <span class="elapsed">' + elapsedText(since) + '</span></span>';
           }
-          if (t.aiStatus === 'assigned') return '<span class="ai-state">🤖 자동 착수 대기</span>';
+          if (t.aiStatus === 'assigned') return wait + '<span class="ai-state">🤖 자동 착수 대기</span>';
           if (t.aiStatus === 'done') return '<span class="ai-state done">' + (who ? '✅ ' + esc(who) + ' 완료' : '✅ 완료') + '</span>';
           if (t.aiStatus === 'failed') return '<span class="ai-state failed">🤖 자동 처리 실패</span>';
-          return t.autoAssign ? '<span class="ai-state">🤖 자동 넘김</span>' : '';
+          if (k === 'doing' && wait) return wait + '<span class="ai-state">🔄 진행 중</span>';
+          return wait + (t.autoAssign ? '<span class="ai-state">🤖 자동 넘김</span>' : '');
         })();
+        const lastLine = (k !== 'done' && (t.assignee || t.startedAt || t.assignedAt))
+          ? '<div class="t-last" data-last="' + Math.max(t.startedAt || 0, t.assignedAt || 0, t.updatedAt || 0) + '">' +
+              '마지막 응답·갱신 <span class="last-ago">' + agoStr(Math.max(t.startedAt || 0, t.assignedAt || 0, t.updatedAt || 0)) + '</span>' +
+            '</div>'
+          : '';
         const running = aiState.indexOf('ai-state doing') >= 0;
         const urgentPill = t.urgent ? '<span class="ai-state failed">🔥 긴급</span>' : '';
         return '<li class="task ' + (k === 'done' ? 'done' : '') + (running ? ' running' : '') + '" draggable="true" data-task="' + esc(t.id) + '">' +
@@ -3199,6 +3492,7 @@
             '<span class="t-name">' + esc(t.title) + '</span></div>' +
           '<div class="t-linkrow">' + link + '</div>' +
           ((aiState || urgentPill) ? '<div class="t-ai">' + urgentPill + aiState + '</div>' : '') +
+          lastLine +
           (t.resultSummary ? '<div class="t-sum" title="AI·담당자 결과 요약">' + esc(t.resultSummary) + '</div>' : '') +
           '<div class="t-meta">' + badge +
           '<span class="t-actions">' +
@@ -3206,6 +3500,7 @@
           (k !== 'doing' ? '<button data-move="doing" data-id="' + esc(t.id) + '">' + (k === 'done' ? '↺ 진행' : '▶ 진행') + '</button>' : '') +
           (k !== 'done' ? '<button data-move="done" data-id="' + esc(t.id) + '">✓ 완료</button>' : '') +
           '<button data-handoff="' + esc(t.id) + '" title="🤖 담당자에게 일감을 넘기고 회의실에 호출을 남깁니다">🤖</button>' +
+          '<button data-handoffto="' + esc(t.id) + '" title="↪️ 다른 AI에게 넘기기 — 담당자를 바꾸고 다시 실행합니다">↪️</button>' +
           '<button data-share="' + esc(t.id) + '" title="결과를 회의실에 공유합니다">📢</button>' +
           '<button data-copytask="' + esc(t.id) + '" title="일감 글을 복사합니다">📋</button>' +
           '<button data-link="' + esc(t.id) + '" title="결과 링크 넣기/바꾸기">🔗</button>' +
@@ -3475,9 +3770,11 @@
     if (titleEl) titleEl.textContent = clipText(t.title, 60);
     const hint = $('#assignModeHint');
     if (hint) {
-      hint.textContent = assignStartMode
-        ? '⚡ AI 이름을 한 번 누르면 담당자 지정 + 진행 중 이동 + 실행 지시까지 바로 합니다.'
-        : '⚡ AI 이름을 누르면 바로 담당자로 지정합니다. 「자동으로 넘기기」가 켜져 있으면 실행까지 이어집니다.';
+      hint.textContent = (opts && opts.reassign)
+        ? '↪️ 넘길 AI를 한 번 누르면 담당자가 바뀌고 그 AI에게 다시 실행 지시합니다' + (String(t.assignee || '').trim() ? ' (지금 담당: ' + String(t.assignee).trim() + ')' : '')
+        : (assignStartMode
+          ? '⚡ AI 이름을 한 번 누르면 담당자 지정 + 진행 중 이동 + 실행 지시까지 바로 합니다.'
+          : '⚡ AI 이름을 누르면 바로 담당자로 지정합니다. 「자동으로 넘기기」가 켜져 있으면 실행까지 이어집니다.');
     }
     renderAssignQuickChips();
     const sel = $('#assignSelect');
@@ -4638,6 +4935,8 @@
     if (bigBtn) bigBtn.addEventListener('click', function () { setBigChat(!bigChat); });
 
     if ($('#chatLog')) $('#chatLog').addEventListener('click', function (e) {
+      const more = e.target.closest('[data-more]');
+      if (more) { e.preventDefault(); moreChat(); return; }
       const cp = e.target.closest('[data-copymsg]');
       if (cp) { e.preventDefault(); copyChatMsg(cp.dataset.copymsg); return; }
       const im = e.target.closest('[data-img]');
@@ -4669,6 +4968,13 @@
     });
     const rbCancel = $('#replyCancel');
     if (rbCancel) rbCancel.addEventListener('click', clearReply);
+    /* ⬇ 새 메시지 — 위로 올려 둔 사이 온 글을 알리고, 누르면 맨 아래로 */
+    const newChip = $('#chatNewChip');
+    if (newChip) newChip.addEventListener('click', function () { scrollChatBottom(); });
+    const chatLogEl = $('#chatLog');
+    if (chatLogEl) chatLogEl.addEventListener('scroll', function () {
+      if (chatAtBottom(chatLogEl) && chatNewCount) scrollChatBottom();
+    });
 
     /* 전체 / @내 멘션·@모두 필터 */
     const mf = $('#mentionFilter');
@@ -4825,14 +5131,14 @@
       if (!me) { openOnboard(true); return; }
       const total = doc.chat.length;
       if (total <= CHAT_KEEP) { toast('이미 최근 ' + CHAT_KEEP + '개 이하입니다'); return; }
-      if (!window.confirm('회의실 글 ' + total + '개 중 오래된 ' + (total - CHAT_KEEP) + '개를 지우고 최근 ' + CHAT_KEEP + '개만 남길까요?\n지운 글은 다른 피클 화면에서도 사라지고 되돌릴 수 없습니다.')) return;
+      if (!window.confirm('회의실 글 ' + total + '개 중 오래된 ' + (total - CHAT_KEEP) + '개를 지우고 최근 ' + CHAT_KEEP + '개만 남길까요?\n지우는 글은 서버 보관함(state/archive)에 먼저 저장하고, 저장이 확인된 뒤에만 지웁니다.\n📌 공지·고정 안건은 안건 목록에 보존됩니다.')) return;
       keepRecentChat(CHAT_KEEP);
     });
     const clearBtn = $('#btnClearChat');
     if (clearBtn) clearBtn.addEventListener('click', function () {
       if (!me) { openOnboard(true); return; }
       if (!doc.chat.length) { toast('이미 비어 있는 회의실입니다'); return; }
-      if (!window.confirm('회의실 채팅 ' + doc.chat.length + '개를 모두 지울까요?\n모든 피클 화면에서 사라지고 되돌릴 수 없습니다. (📌 안건·💻 일감은 그대로 남습니다)')) return;
+      if (!window.confirm('회의실 채팅 ' + doc.chat.length + '개를 모두 지울까요?\n지우는 글은 서버 보관함(state/archive)에 먼저 저장하고, 저장이 확인된 뒤에만 지웁니다.\n(📌 안건·💻 일감은 그대로 남고, 📌 공지는 안건 목록에 보존됩니다)')) return;
       clearChatRoom();
     });
 
@@ -5107,6 +5413,8 @@
         handoffTask(doc.tasks.find(function (x) { return x.id === ho.dataset.handoff; }));
         return;
       }
+      const ht = e.target.closest('[data-handoffto]');
+      if (ht) { openAssignModal(ht.dataset.handoffto, { start: true, reassign: true }); return; }
       const sh = e.target.closest('[data-share]');
       if (sh) {
         shareTaskResult(doc.tasks.find(function (x) { return x.id === sh.dataset.share; }));
@@ -5288,8 +5596,12 @@
   function tick() {
     if (me) publishPresence(false);
     rulesTick();
+    paintSyncNote();
     tick._n = (tick._n || 0) + 1;
     if (tick._n % 6 === 0) { renderPeople(); refreshWorkElapsed(); }   // 'N분 전'·진행 경과 갱신
+    /* ⏳ 10분 무응답 '대기' 배지는 시간이 지나야 생기므로 2분마다 작업실이 보일 때 다시 그린다 */
+    const wv = $('#view-work');
+    if (tick._n % 24 === 0 && wv && wv.classList.contains('is-active')) renderWork();
   }
   function prune() {
     const t = Date.now();
@@ -5334,6 +5646,7 @@
     syncNotifOffset();
     bind();
     initMapClicks();
+    initWatchCopy();
     resetCafeForm();
     renderAll();
     renderChars();
