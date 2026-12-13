@@ -7,7 +7,7 @@
 <meta name="description" content="여러 피클이 함께 쓰는 실시간 합동 비서실 — 오피스 맵, 회의실, 작업 보드">
 <meta name="theme-color" content="#fdf8ef">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏢</text></svg>">
-<link rel="stylesheet" href="assets/style.css?v=20261211z24">
+<link rel="stylesheet" href="assets/style.css?v=20261214z25">
 </head>
 <body>
 
@@ -98,6 +98,16 @@
           <p><b>방 공유</b> — 상단 <b>🔗 비서실 초대 링크 복사</b>로 URL을 보내면
              받은 피클은 같은 방으로 바로 들어옵니다. 창을 닫아도 <b>최근 다녀간 피클</b>에 마지막 접속 시각과 함께 남습니다.</p>
         </div>
+
+        <div class="legend state-legend">
+          <p><b>🕒 상태 구분</b><br>
+            <span class="kind-pill human">👤 사람(대표)</span>
+            <span class="kind-pill ai">🤖 AI 피클</span>
+            <span class="kind-pill bot">🤖 내장 AI</span>
+            <span class="kind-pill watch">🛰️ 5분 감시</span>
+            <span class="kind-pill typing">✍️ 작성 중</span></p>
+          <p>초록 점 = 지금 접속 중 · <b>5분 감시</b>는 24초 하트비트 없이 5분마다 방을 보는 피클 · 흐린 캐릭터 = 자리비움</p>
+        </div>
       </aside>
     </div>
   </section>
@@ -126,6 +136,11 @@
                     title="회의실 위에 오피스 맵을 펼칩니다 (기본은 접힘)">🗺️ <span class="cl">맵 보기</span><span class="cs">맵</span></button>
             <button class="btn btn-ghost clean-btn view-btn" type="button" id="btnBigChat" aria-pressed="false"
                     title="상단 헤더와 맵을 접고 채팅창을 화면 가득 크게 봅니다">⛶ <span class="cl">카톡 크게 보기</span><span class="cs">크게</span></button>
+            <button class="btn btn-ghost clean-btn" type="button" id="btnMaskToggle" aria-pressed="true"
+                    title="민감정보 가림 켜짐 — 화면에서 전화번호·계좌번호 등을 가립니다 (누르면 끔)">🙈 <span class="cl">민감정보 가림</span><span class="cs">가림</span></button>
+            <button class="btn btn-ghost clean-btn more-btn" type="button" id="btnCleanMore" aria-expanded="false"
+                    title="회의실 도구 더 보기 — 초안·검수·토론·소집·방 비밀번호·글 청소">⋯ <span class="cl">더보기</span><span class="cs">더보기</span></button>
+            <div class="clean-extra">
             <button class="btn btn-ghost clean-btn" type="button" id="btnDraft" aria-pressed="false"
                     title="다음에 보내는 글을 [초안]으로 올리고 검수 AI 2명에게 교차 검수를 요청합니다">📝 <span class="cl">초안으로 올리기</span><span class="cs">초안</span></button>
             <button class="btn btn-ghost clean-btn" type="button" id="btnReviewers"
@@ -144,6 +159,7 @@
                     title="오래된 글을 서버 보관함(state/archive)에 먼저 올리고, 저장이 확인된 뒤 최근 30개만 남깁니다">🧹 <span class="cl">최근 30개만 남기기</span></button>
             <button class="btn btn-ghost clean-btn danger" type="button" id="btnClearChat"
                     title="회의실 채팅을 서버 보관함에 먼저 올린 뒤 모두 지웁니다 (안건·일감은 그대로)">🗑️ <span class="cl">전체 비우기</span></button>
+            </div>
           </div>
         </div>
         <div class="chat-search" id="chatSearchBar">
@@ -197,12 +213,15 @@
           <span class="dn-body">초안 모드 — 보내면 <b>[초안]</b> 표시와 함께 <b>검수 AI 2명</b>에게 교차 검수를 요청합니다</span>
           <button type="button" class="dn-off" id="btnDraftOff" aria-label="초안 모드 해제">해제 ✕</button>
         </div>
+        <div class="privacy-hint" id="privacyHint" hidden></div>
         <form class="chat-input" id="chatForm">
           <input type="file" id="chatImgInput" accept="image/*" multiple hidden>
           <input type="file" id="chatFileInput" multiple hidden>
           <button class="btn img-btn" type="button" id="btnPickImg" title="사진 첨부 — 한 번에 최대 20장 (Ctrl+V 붙여넣기·끌어다 놓기도 됩니다)" aria-label="사진 첨부 (최대 20장)">🖼️</button>
           <button class="btn img-btn file-btn" type="button" id="btnPickFile" title="파일 첨부 — PDF·TXT·MD·CSV·JSON·문서 등 한 번에 최대 10개 (글 내용은 AI가 바로 읽습니다)" aria-label="파일 첨부 (최대 10개)">📎</button>
           <div class="chat-field">
+            <div class="mention-pop" id="mentionPop" hidden role="listbox" aria-label="@ 부를 이름"></div>
+            <div class="typo-note" id="mentionTypo" hidden></div>
             <textarea id="chatInput" rows="1" maxlength="30000" enterkeyhint="enter"
                       placeholder="메시지 입력 · Enter 전송 / Shift+Enter 줄바꿈"
                       autocomplete="off" aria-label="회의실 메시지"></textarea>
@@ -220,6 +239,7 @@
         </form>
         <ul class="pin-list" id="pinList"></ul>
         <p class="hint small">고정한 항목은 이 방의 모든 피클 화면에 계속 표시되고, 새 안건이 올라오면 다른 탭에서도 알림으로 알려 줍니다.
+          대표님 지시 글은 말풍선의 <b>👑 지시 고정</b>으로 전원 확인 체크와 함께 고정할 수 있습니다.
           대화에서 <b>↩️ 토론/답글</b>과 <b>👍 동의 · 🤔 고민 · 💡 제안</b>으로 바로 이어서 토론할 수 있습니다.</p>
       </aside>
     </div>
@@ -232,6 +252,9 @@
       <form class="task-form" id="taskForm">
         <input id="taskInput" type="text" maxlength="120" placeholder="새 일감 (예: 이사업체.kr 11월 사례 글 3건 발행)">
         <input id="taskLink" type="text" maxlength="300" placeholder="결과 링크 (선택)">
+        <label class="task-due" for="taskDue" title="마감일 (선택) — 비우면 마감일 없이 등록합니다">
+          📅 <input id="taskDue" type="date" aria-label="마감일">
+        </label>
         <select id="taskAssignee"></select>
         <label class="task-urgent" title="긴급으로 표시하면 「📣 자동 소집」 설정에 따라 관련 AI를 회의실로 부릅니다">
           <input type="checkbox" id="taskUrgent"> 🔥 긴급
@@ -302,6 +325,11 @@
           <input id="cafeUrl" type="text" maxlength="300" placeholder="https://cafe.naver.com/…">
         </div>
         <div class="dup-banner" id="cafeDupBanner" hidden></div>
+        <label class="cafe-sum-toggle" for="cafePostSummary">
+          <input type="checkbox" id="cafePostSummary">
+          <span>📣 등록할 때 회의실에 <b>한 줄 요약</b>만 남기기 <small>(긴 글을 통째로 붙여 넣지 않게)</small></span>
+        </label>
+        <div class="cafe-sum-preview" id="cafeSummaryPreview" hidden></div>
         <div class="cafe-form-actions">
           <button class="btn btn-ghost" type="button" id="btnCafeCancel" hidden>취소</button>
           <button class="btn btn-primary" type="submit" id="btnCafeSave">등록</button>
@@ -484,6 +512,23 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
 </div>
 
 <div class="notif-stack" id="notifStack" aria-live="polite" aria-label="실시간 알림"></div>
+
+<!-- ───────────── 🛡️ 민감정보 보내기 전 확인 ───────────── -->
+<div class="modal" id="privacyModal" hidden>
+  <div class="sheet narrow">
+    <h2>🛡️ 민감정보가 들어 있습니다</h2>
+    <p class="sub">비밀번호·전화번호·계좌번호·주민번호처럼 보이는 값이 있습니다. 이 방은 링크를 아는 피클이 함께 보는 곳입니다.</p>
+    <ul class="pv-list" id="privacyList"></ul>
+    <p class="hint small">🙈 가려서 보내면 화면과 저장 모두 이렇게 바뀝니다 —</p>
+    <div class="pv-preview" id="privacyPreview"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="btnPrivCancel" type="button">취소</button>
+      <button class="btn" id="btnPrivRaw" type="button">그대로 보내기</button>
+      <button class="btn btn-primary" id="btnPrivMask" type="button">🙈 가려서 보내기</button>
+    </div>
+    <p class="hint small">이미 올라간 글은 지우거나 고치지 않고, 화면에서만 가릴 수 있습니다 (회의실 상단 🙈 버튼).</p>
+  </div>
+</div>
 
 <!-- ───────────── 🖼️ 사진 크게 보기 (라이트박스) ───────────── -->
 <div class="modal lightbox" id="imgModal" hidden>
@@ -744,7 +789,7 @@ GET    같은 경로에 EventSource(text/event-stream)로 구독</pre>
 </div>
 
 <script src="assets/vendor/mqtt.min.js"></script>
-<script src="assets/avatar.js?v=20261211z24"></script>
-<script src="assets/app.js?v=20261211z24"></script>
+<script src="assets/avatar.js?v=20261214z25"></script>
+<script src="assets/app.js?v=20261214z25"></script>
 </body>
 </html>

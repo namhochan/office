@@ -63,10 +63,39 @@
   const FRESH_MS = 20000;     // 이 시간 안에 도착한 메시지만 알림
   /* 📝 카페 글 보드 · 👤 담당자 */
   const CAFE_STATUS = ['예정', '발행 완료'];
-  const CAFE_AUTHORS = ['세라', '자비스', '두두', '남이사', '키링', '클로드', '코덱스', '제미나이', '그록'];
-  const ASSIGNEES = ['미지정', '남이사', '세라', '자비스', '두두', '키링', '클로드', '코덱스', '제미나이', '그록'];
+  const CAFE_AUTHORS = ['세라', '자비스', '두두', '예린이', '현승이', '닷', '남이사', '키링', '클로드', '코덱스', '제미나이', '그록'];
+  const ASSIGNEES = ['미지정', '남이사', '세라', '자비스', '두두', '예린이', '현승이', '닷', '키링', '키링2', '키링3', '클로드', '코덱스', '제미나이', '그록'];
   const ASSIGN_CUSTOM = '__custom';
   const CAFE_KEEP = 400;      // 카페 글 보관 상한
+
+  /* ───────────── z25: 대표 지시 · 확인 체크 · 민감정보 · 멘션 추적 ───────────── */
+  /* 👑 대표 지시로 보고 안건에 고정해야 하는 말 — '정지'·'중지'·'금지'·'하지마' 등 */
+  const BOSS_DIRECTIVE_RE = /(정지|중지|금지|하지\s*마|하지마|멈춰|멈춰라|그만해|그만|스톱|stop|중단|폐기|삭제해)/i;
+  const ACK_PER_TARGET = 40;      // 한 안건·글에 남길 수 있는 확인 기록 수
+  const ACK_TARGETS_MAX = 400;    // 방 전체 확인 기록 대상 수
+  const MASK_LS = 'pjo_mask';     // 🙈 민감정보 가림 설정 (기본 켜짐)
+  const TYPING_MS = 7000;         // 입력 후 이 시간 안이면 '답변 작성 중'
+  /* 🛡️ 민감정보 패턴 — 화면 표시·전송 전 경고에 함께 쓴다 (저장된 글은 건드리지 않는다) */
+  const SENS_RULES = [
+    { k: '주민등록번호', re: /\b\d{6}\s*[-–]\s*\d{7}\b/g, mask: function (v) { return v.slice(0, 6) + '-•••••••'; } },
+    { k: '휴대폰번호', re: /\b01[016789][-. ]?\d{3,4}[-. ]?\d{4}\b/g, mask: function (v) { return v.replace(/\d(?=(?:\D*\d){4})/g, '•'); } },
+    { k: '전화번호', re: /\b0(?:2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|7[0-9])[-. ]?\d{3,4}[-. ]?\d{4}\b/g, mask: function (v) { return v.replace(/\d(?=(?:\D*\d){4})/g, '•'); } },
+    { k: '계좌번호', re: /(계좌|입금|송금|이체)[^\n0-9]{0,12}\d{2,6}[-. ]?\d{2,6}[-. ]?\d{2,8}/g, mask: function (v) { return v.replace(/\d(?=(?:\D*\d){2})/g, '•'); } },
+    { k: '카드번호', re: /\b\d{4}[-. ]\d{4}[-. ]\d{4}[-. ]\d{4}\b/g, mask: function (v) { return v.replace(/\d(?=(?:\D*\d){4})/g, '•'); } },
+    { k: '비밀번호', re: /(비밀\s*번호|패스워드|password|passwd|pwd)\s*[:：=]?\s*\S{4,}/gi, mask: function (v) { return v.replace(/([:：=]\s*)?\S{4,}$/, '$1••••••'); } },
+    { k: 'API 키', re: /\b(?:sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_\-]{30,}|gh[pousr]_[A-Za-z0-9]{20,})\b/g, mask: function (v) { return v.slice(0, 3) + '••••••' + v.slice(-2); } }
+  ];
+  /* 📝 카페 중복 판정 — 뜻이 너무 넓은 말은 '겹침'으로 세지 않는다 */
+  const CAFE_GENERIC = ['이사', '화물', '용달', '후기', '글', '정보', '지역', '사진', '준비', '방법', '안내', '정리', '체크', '목록', '오늘', '내일', '주말', '당일', '비용', '가격', '업체'];
+  /* 같은 검색 의도로 묶이는 말 — 이 안에서 겹치면 중복 의심으로 본다 */
+  const CAFE_INTENT = [
+    ['포장이사', '포장', '반포장', '반포장이사', '일반이사'],
+    ['용달이사', '소형이사', '원룸이사', '용달', '다마스', '라보'],
+    ['사다리차', '스카이차', '크레인', '고소작업차'],
+    ['화물운송', '화물배송', '화물', '트럭', '탑차'],
+    ['입주청소', '이사청소', '청소'],
+    ['이삿짐', '짐정리', '짐보관', '보관이사']
+  ];
 
   /* 🤝 AI 협업 자동화 — 교차 검수 · 토론 진행자 · 자동 회의 소집 */
   const REVIEW_DEFAULT = ['세라', '자비스'];   // 검수 AI 2명 기본값
@@ -155,6 +184,9 @@
   let aiCfg = loadAi();
   let aiBusy = false;
   let aiHadPresence = false;
+  /* ✍️ 답변 작성 중 — 회의실 입력창에 글을 쓰는 동안 내 접속 표시에 실린다 */
+  let typingAt = 0;
+  function isTyping() { return !!typingAt && Date.now() - typingAt < TYPING_MS; }
 
   function aiOn() { return !!(aiCfg && aiCfg.on && aiCfg.key); }
   function aiName() { return (aiCfg && aiCfg.name) || AI_DEFAULT_NAME; }
@@ -209,7 +241,7 @@
   let doc = {
     v: 1, chat: [], pins: [], tasks: [], cafe: [], roster: [],
     del: { pins: [], tasks: [], chat: [], cafeBoard: [] },
-    notice: null, lock: null,
+    notice: null, lock: null, acks: {},
     reviews: {}, reviewers: null, debate: null, rules: null,   // 🤝 AI 협업 자동화
     ts: 0
   };
@@ -259,7 +291,7 @@
         out.react = sanitizeReact(m.react);
         return out;
       }).sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-CHAT_MAX),
-      pins: arr(d.pins).sort((a, b) => (a.at || 0) - (b.at || 0)),
+      pins: arr(d.pins).map(normPin).filter(Boolean).sort((a, b) => (a.at || 0) - (b.at || 0)),
       tasks: arr(d.tasks).map(normTask),
       cafe: arr(d.cafe).map(normCafeItem).filter(Boolean)
         .sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, CAFE_KEEP),
@@ -280,6 +312,7 @@
       },
       notice: normNotice(d.notice),
       lock: normLock(d.lock),
+      acks: normAckMap(d.acks),
       reviews: normReviewsMap(d.reviews),
       reviewers: normReviewers(d.reviewers),
       debate: normDebate(d.debate),
@@ -301,6 +334,8 @@
     out.aiStatus = ['assigned', 'doing', 'done', 'failed'].indexOf(out.aiStatus) >= 0 ? out.aiStatus : '';
     out.resultSummary = clipTextKeep(out.resultSummary, 900);
     out.resultLink = String(out.resultLink || out.link || '').slice(0, 500);
+    /* 📅 마감일 (YYYY-MM-DD) — 없으면 빈 값 */
+    out.dueDate = /^\d{4}-\d{2}-\d{2}$/.test(String(out.dueDate || '')) ? String(out.dueDate) : '';
     /* ⏱ 실행·완료 시각과 완료 보고 여부 — 진행 경과 표시·중복 보고 방지에 쓴다 */
     out.startedAt = Number(out.startedAt) || 0;
     out.doneAt = Number(out.doneAt) || 0;
@@ -347,6 +382,53 @@
   function normLock(l) {
     if (!l || typeof l !== 'object' || !l.h) return null;
     return { v: 1, h: String(l.h), salt: String(l.salt || ''), at: l.at || 0, by: l.by || '' };
+  }
+
+  /* ───────────── ✅ 확인 체크(ack) · 👑 대표 지시 안건 ─────────────
+     · state/ackMap/<글·안건ID>/<닉네임키>.json — 사람마다 자기 확인만 한 칸씩 원자적으로 쓴다
+       (글·안건 본문을 통째로 다시 쓰지 않으므로 서로 덮어쓰지 않는다)
+     · 안건(pin)은 kind:'directive' 면 '대표 지시'로, msgId 로 원문 글과 이어진다. */
+  function normAckOne(v, key) {
+    if (!v || typeof v !== 'object') return null;
+    const name = String(v.name || key || '').slice(0, 16);
+    if (!name) return null;
+    return { name: name, at: Number(v.at) || 0, note: String(v.note || '').slice(0, 60) };
+  }
+  /* Firebase 경로에 한글이 들어오면 퍼센트 인코딩되어 올 수 있어 한 번 풀어 준다 */
+  function keyDecode(s) {
+    const v = String(s == null ? '' : s);
+    if (v.indexOf('%') < 0) return v;
+    try { return decodeURIComponent(v); } catch (e) { return v; }
+  }
+  function normAckMap(am) {
+    const out = {};
+    if (!am || typeof am !== 'object') return out;
+    Object.keys(am).slice(0, ACK_TARGETS_MAX).forEach(function (tid) {
+      const rec = am[tid];
+      if (!rec || typeof rec !== 'object' || Array.isArray(rec)) return;
+      const one = {};
+      Object.keys(rec).slice(0, ACK_PER_TARGET).forEach(function (k) {
+        const a = normAckOne(rec[k], k);
+        if (a) one[k] = a;
+      });
+      if (Object.keys(one).length) out[String(tid)] = one;
+    });
+    return out;
+  }
+  /* 📌 안건 — text·nick·at 기본에 kind(대표 지시/안건)·msgId·kw(걸린 지시어)를 더한다 */
+  function normPin(p) {
+    if (!p || typeof p !== 'object' || !p.id) return null;
+    const out = Object.assign({}, p);
+    out.id = String(p.id);
+    out.text = clipTextKeep(p.text, 400);
+    out.nick = String(p.nick || '피클').slice(0, 16);
+    out.by = String(p.by || '');
+    out.at = Number(p.at) || 0;
+    out.kind = (p.kind === 'directive' || p.kind === 'agenda') ? p.kind : '';
+    out.msgId = p.msgId ? String(p.msgId) : '';
+    out.kw = String(p.kw || '').slice(0, 12);
+    out.kept = !!p.kept;
+    return out;
   }
 
   /* ───────────── 🤝 AI 협업 자동화 정규화 ─────────────
@@ -551,6 +633,7 @@
       del: del,
       notice: pickLatest(l.notice, i.notice),
       lock: pickLatest(l.lock, i.lock),
+      acks: mergeAckMaps(l.acks, i.acks),
       /* 🤝 교차 검수 기록은 글ID 단위로 검수자별 병합, 나머지는 최신 설정을 쓴다 */
       reviews: mergeReviews(l.reviews, i.reviews),
       reviewers: pickLatest(l.reviewers, i.reviewers) || normReviewers(null),
@@ -558,6 +641,24 @@
       rules: pickLatest(l.rules, i.rules) || normRules(null),
       ts: Math.max(l.ts || 0, i.ts || 0)
     };
+  }
+  /* ✅ 확인 기록 병합 — 글·안건 ID → 닉네임키별로 더 나중 기록을 쓴다 */
+  function mergeAckMaps(a, b) {
+    const out = {};
+    const put = function (tid, rec) {
+      if (!tid || !rec || typeof rec !== 'object') return;
+      out[tid] = out[tid] || {};
+      Object.keys(rec).forEach(function (k) {
+        const one = rec[k];
+        if (!one) return;
+        const prev = out[tid][k];
+        if (!prev || (one.at || 0) >= (prev.at || 0)) out[tid][k] = one;
+      });
+    };
+    [a || {}, b || {}].forEach(function (src) {
+      Object.keys(src).forEach(function (tid) { put(tid, src[tid]); });
+    });
+    return out;
   }
   /* 공지·잠금은 "더 나중 것"을 쓴다. 둘 다 없으면 null */
   function pickLatest(a, b) {
@@ -797,6 +898,7 @@
       roster: rosterAll,
       del: { chat: mapVals(d.chat), pins: mapVals(d.pins), tasks: mapVals(d.tasks), cafeBoard: mapVals(d.cafeBoard) },
       notice: raw.notice, lock: raw.lock, ts: raw.ts || 0,
+      acks: raw.ackMap,
       /* 🤝 AI 협업 자동화 */
       reviews: raw.reviewsMap,
       reviewers: (raw.settings && raw.settings.reviewers) || null,
@@ -1088,6 +1190,32 @@
         if (merged) doc.reviews[b] = merged;
         board = true;
       }
+    } else if (a === 'ackMap') {
+      /* ✅ 확인 체크 — 글·안건 ID 아래 닉네임키 한 칸씩 들어온다 (본문은 건드리지 않는다) */
+      if (!b) return;
+      const tid = keyDecode(b);
+      doc.acks = doc.acks || {};
+      if (seg.length <= 2) {
+        if (!data || typeof data !== 'object') delete doc.acks[tid];
+        else {
+          const one = {};
+          Object.keys(data).slice(0, ACK_PER_TARGET).forEach(function (k) {
+            const x = normAckOne(data[k], k);
+            if (x) one[k] = x;
+          });
+          if (Object.keys(one).length) doc.acks[tid] = one; else delete doc.acks[tid];
+        }
+      } else if (seg[2]) {
+        const k = keyDecode(seg[2]);
+        const cur = doc.acks[tid] || {};
+        const one = (!data || typeof data !== 'object') ? null : normAckOne(data, k);
+        if (one) { cur[k] = one; doc.acks[tid] = cur; }
+        else { delete cur[k]; if (!Object.keys(cur).length) delete doc.acks[tid]; }
+      }
+      saveLocal();
+      renderPins();
+      repaintChatKeepScroll();
+      return;
     } else if (a === 'settings') {
       if (b !== 'reviewers') return;
       if (seg.length <= 2) doc.reviewers = normReviewers(data);
@@ -1229,6 +1357,7 @@
         v: 1, chat: doc.chat.slice(-CHAT_MAX), pins: doc.pins, tasks: doc.tasks, cafe: doc.cafe,
         roster: doc.roster || [],
         del: doc.del || { pins: [], tasks: [], chat: [], cafeBoard: [] }, notice: doc.notice || null, lock: doc.lock || null,
+        acks: doc.acks || {},
         reviews: doc.reviews || {}, reviewers: doc.reviewers || null, debate: doc.debate || null, rules: doc.rules || null,
         ts: doc.ts, by: me ? me.name : ''
       };
@@ -1256,6 +1385,7 @@
       x: me.x, y: me.y, area: me.area || areaOf(me.x, me.y),
       seat: me.seat || '',
       status: me.status || '',
+      typing: isTyping(),
       at: Date.now()
     };
   }
@@ -1645,17 +1775,24 @@
       /* 말풍선은 짧게 — '회의실 · 코드 검수' → '코드 검수' (구역은 이름표/배지가 알려 준다) */
       const baseLabel = (p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area || areaOf(p.x, p.y)] || '대기 중'))
         .replace(/^(대표실|회의실|작업실|라운지|휴게존)\s*·\s*/, '');
-      const label = st === 'away' ? ('자리비움 · ' + agoStr(p.at)) : (st === 'watch' ? PRESENCE_LABEL.watch : baseLabel);
+      /* ✍️ 답변 작성 중 — 지금글을 쓰고 있는 피클은 말풍선으로 바로 보인다 */
+      const typingNow = st === 'online' && !!p.typing && p.id !== clientId;
+      const label = st === 'away' ? ('자리비움 · ' + agoStr(p.at))
+        : (typingNow ? '✍️ 답변 작성 중' : (st === 'watch' ? PRESENCE_LABEL.watch : baseLabel));
       const bub = $('.bubble', el);
       // 자리비운 피클은 이름표에만 시간을 붙이고 말풍선은 숨겨 지도가 겹쳐 보이지 않게 한다
       bub.hidden = st === 'away';
-      const tag = st === 'online' ? (p.name || '피클')
+      const tag = st === 'online' ? ((p.name || '피클') + (typingNow ? ' · 작성 중' : ''))
         : ((p.name || '피클') + ' · ' + (st === 'watch' ? '감시 대기' : agoStr(p.at)));
       if (bub.textContent !== label) bub.textContent = label;
       bub.title = label;
       const bossNow = isBoss(p.name);
       const aiNow = !!p.ai;
-      $('.nametag', el).innerHTML = '<i class="on-dot" aria-hidden="true"></i>' + aiMark(p) + crownHTML(p.name) + esc(tag);
+      el.classList.toggle('typing', typingNow);
+      $('.nametag', el).innerHTML = '<i class="on-dot" aria-hidden="true"></i>' + aiMark(p) + crownHTML(p.name) + esc(tag) +
+        (bossNow ? '<span class="nt-kind human" title="사람(대표)">👤</span>' : '') +
+        (st === 'watch' ? '<span class="nt-kind watch" title="5분 주기 감시로 도는 피클 — 하트비트(24초)가 없어 감시 대기로 표시">🛰️</span>' : '') +
+        (typingNow ? '<span class="nt-kind typing" title="답변 작성 중">✍️</span>' : '');
       const crownEl = $('.crown', el);
       if (crownEl) crownEl.hidden = !bossNow;
       el.classList.toggle('boss', bossNow);
@@ -1773,10 +1910,11 @@
     ul.innerHTML = list.map(function (p) {
       const mine = p.id === clientId;
       const st = p.status && p.status.trim() ? p.status.trim() : (AREA_LABEL[p.area] || '대기 중');
-      return '<li class="' + (mine ? 'me' : '') + '" title="' + esc(timesTitle(p)) + '">' +
+      const typingNow = !!p.typing && !mine;
+      return '<li class="' + (mine ? 'me' : '') + (typingNow ? ' typing' : '') + '" title="' + esc(timesTitle(p)) + '">' +
         '<span class="ava">' + avatarSVG(p, 30) + '</span>' +
         '<span class="who"><b>' + aiMark(p) + crownHTML(p.name) + esc(p.name || '피클') + (mine ? ' (나)' : '') + aiPill(p) + rolePill(p.name) +
-          '</b><small>' + esc(st) + ' · ' + esc(memberTimesHTML(p)) + '</small></span>' +
+          '</b><small>' + kindPillHTML(p) + esc(typingNow ? '✍️ 답변 작성 중' : st) + ' · ' + esc(memberTimesHTML(p)) + '</small></span>' +
         (mine || isBoss(p.name) ? '' : '<button class="pw-copy" type="button" data-watchcopy="' + esc(p.name) + '" title="' + esc(p.name) + ' 채팅창에 붙여 넣을 감시 지시문을 복사">📋</button>') +
         '</li>';
     }).join('') +
@@ -1793,7 +1931,7 @@
         return '<li class="recent-' + st + '" title="' + esc(timesTitle({ at: r.lastAt, name: r.name })) + '">' +
           '<span class="ava">' + avatarSVG(charParts(r), 30) + '</span>' +
           '<span class="who"><b>' + aiMark(r) + crownHTML(r.name) + esc(r.name || '피클') + aiPill(r) + rolePill(r.name) +
-            '</b><small>' + (st === 'watch' ? PRESENCE_LABEL.watch : '자리비움') + ' · ' + esc(times) + '</small></span>' +
+            '</b><small>' + kindPillHTML(r) + esc(st === 'watch' ? PRESENCE_LABEL.watch : '자리비움') + ' · ' + esc(times) + '</small></span>' +
           (isBoss(r.name) ? '' : '<button class="pw-copy" type="button" data-watchcopy="' + esc(r.name) + '" title="' + esc(r.name) + ' 채팅창에 붙여 넣을 감시 지시문을 복사">📋</button>') +
           '</li>';
       }).join('') : '<li class="empty-recent"><span class="who"><b>아직 없습니다</b><small>한 번 입장한 피클은 여기에 남습니다</small></span></li>';
@@ -1801,6 +1939,13 @@
     if ($('#onlineCount')) $('#onlineCount').textContent = String(list.length);
     renderStatusLine();
     renderAssigneeOptions();
+  }
+  /* 사람(대표)과 AI를 접속자 목록에서 명확히 구분하는 배지 */
+  function kindPillHTML(p) {
+    if (!p) return '';
+    if (isBoss(p.name)) return '<span class="kind-pill human" title="사람 · 이 비서실의 대표">👤 사람(대표)</span>';
+    if (p.ai) return '<span class="kind-pill bot" title="브라우저 안에서 도는 내장 AI 비서">🤖 내장 AI</span>';
+    return '<span class="kind-pill ai" title="다른 피클 — 자기 주기로 도는 AI 비서">🤖 AI 피클</span>';
   }
   function renderStatusLine() {
     const el = $('#presenceLine');
@@ -1945,16 +2090,23 @@
       const mention = isForMe(m);
       if (!mention && !away) return;
       const preview = m.text || (msgImages(m).length ? '📷 사진' : (msgFiles(m).length ? '📎 파일 ' + msgFiles(m).length + '개' : ''));
-      showSpeech(m.by, preview);
+      showSpeech(m.by, shownText(preview, 'm:' + m.id));
       notify({
         kind: 'chat', mention: mention, view: 'meeting', go: '바로 보기', focusMsg: m.id,
         avatarHtml: avatarSVG(charParts(m), 30),
         title: mention
           ? ((m.reply && m.reply.by === clientId ? (m.nick || '피클') + ' 님이 내 글에 답했어요' : (m.nick || '피클') + ' 님이 나를 불렀어요'))
           : ('💬 ' + (m.nick || '피클')),
-        text: preview
+        text: shownText(preview, 'm:' + m.id)
       });
     });
+    /* 👑 대표 지시(정지·중지·금지·하지마 …)가 올라오면 안건 고정을 권한다 */
+    const dir = fresh.filter(function (m) { return isBossMsg(m) && bossDirectiveKw(m.text) && !directivePinOf(m); });
+    if (dir.length) {
+      const m = dir[dir.length - 1];
+      toast('👑 대표 지시가 올라왔습니다 — 말풍선의 👑 지시 고정을 누르면 전원 확인 체크가 시작됩니다', 6000);
+      showSpeech(m.by, '👑 ' + (bossDirectiveKw(m.text) || '지시'));
+    }
   }
 
   function detectPins() {
@@ -1965,7 +2117,7 @@
       seenPins.add(p.id);
       if (p.by === clientId) return;
       if (t - (p.at || 0) > 60000) return;
-      notify({ kind: 'pin', view: 'meeting', go: '바로 보기', emoji: '📌', title: '새 안건 · ' + (p.nick || '피클'), text: p.text });
+      notify({ kind: 'pin', view: 'meeting', go: '바로 보기', emoji: '📌', title: '새 안건 · ' + (p.nick || '피클'), text: shownText(p.text, 'p:' + p.id) });
     });
   }
 
@@ -2103,6 +2255,383 @@
     }
   }
 
+  /* ══════════════════════════════════════════════════════════
+     z25 — ① 대표 지시 안건 · ✅ 확인 체크  ③ 멘션 응답 추적
+           🛡️ 민감정보 마스킹              ⑥ 채팅 가독성(날짜·묶음·접기)
+     ══════════════════════════════════════════════════════════ */
+
+  /* 화면 다시 그리기(읽던 위치 유지) — 확인 체크처럼 글 높이가 거의 변하지 않는 갱신에 쓴다 */
+  function repaintChatKeepScroll() {
+    const log = $('#chatLog');
+    if (!log) { renderChat(); return; }
+    const top = log.scrollTop;
+    renderChat({ keepScroll: true });
+    log.scrollTop = top;
+  }
+
+  /* ── ✅ 확인 체크 — 글·안건마다 닉네임키 한 칸씩 (state/ackMap) ── */
+  function targetAcks(id) { return (doc.acks && doc.acks[String(id)]) || {}; }
+  function ackedBy(id, name) {
+    const k = nickKeyOf(name);
+    return !!(k && targetAcks(id)[k]);
+  }
+  function ackCount(id) { return Object.keys(targetAcks(id)).length; }
+  function putAck(targetId, note) {
+    if (!me) { openOnboard(true); return; }
+    if (!targetId) return;
+    const id = String(targetId);
+    const k = nickKeyOf(me.name) || clientId;
+    const rec = { name: me.name, at: Date.now(), note: clipText(note || '', 60) };
+    doc.acks = doc.acks || {};
+    doc.acks[id] = doc.acks[id] || {};
+    doc.acks[id][k] = rec;
+    if (net.mode === 'firebase') {
+      fbPutPath('/state/ackMap/' + encodeURIComponent(id) + '/' + encodeURIComponent(k) + '.json', rec);
+    } else publishState(60);
+    saveLocal(); renderPins(); repaintChatKeepScroll();
+    toast('✅ 확인을 남겼습니다' + (note ? ' · ' + clipText(note, 24) : ''));
+  }
+
+  /* 방에 있는 피클 이름 — 접속 중 + 1시간 안에 다녀간 피클 (대표 포함/제외 선택) */
+  function roomMemberNames(excludeBoss) {
+    const out = [];
+    const push = function (n) {
+      const s = String(n || '').trim();
+      if (!s || s === '미지정') return;
+      if (excludeBoss && isBoss(s)) return;
+      if (out.some(function (x) { return nickKeyOf(x) === nickKeyOf(s); })) return;
+      out.push(s);
+    };
+    liveMembers().forEach(function (p) { push(p.name); });
+    (doc.roster || []).forEach(function (r) {
+      if (r && Date.now() - (r.lastAt || 0) <= STALE_KEEP_MS) push(r.name);
+    });
+    return out;
+  }
+  function pinMembers() { return roomMemberNames(true); }
+
+  /* 👑 대표 지시 — '정지'·'중지'·'금지'·'하지마' 같은 말이 들어간 대표님 글 */
+  function bossDirectiveKw(text) {
+    const m = String(text || '').match(BOSS_DIRECTIVE_RE);
+    return m ? m[0] : '';
+  }
+  function isBossMsg(m) { return !!(m && m.kind !== 'sys' && isBoss(m.nick)); }
+  function directivePinOf(m) {
+    return (doc.pins || []).find(function (p) { return p && p.msgId && String(p.msgId) === String(m.id); }) || null;
+  }
+
+  /* ── 🛡️ 민감정보 감지 · 가림 ── */
+  let maskOn = (function () { const v = store(MASK_LS); return v == null ? true : v === '1'; })();
+  const revealed = new Set();   // 이 화면에서만 '보기'를 누른 글 (저장하지 않음)
+  function detectSensitive(text) {
+    const s = String(text || '');
+    const out = [];
+    if (!s) return out;
+    SENS_RULES.forEach(function (r) {
+      try {
+        r.re.lastIndex = 0;
+        let m, guard = 0;
+        while ((m = r.re.exec(s)) && guard++ < 20) {
+          out.push({ k: r.k, v: m[0], i: m.index });
+          if (!r.re.global) break;
+        }
+      } catch (e) { /* */ }
+    });
+    return out;
+  }
+  function maskText(text) {
+    let s = String(text || '');
+    SENS_RULES.forEach(function (r) {
+      try { s = s.replace(r.re, function (v) { return r.mask(v); }); } catch (e) { /* */ }
+    });
+    return s;
+  }
+  function maskKinds(text) {
+    return Array.from(new Set(detectSensitive(text).map(function (x) { return x.k; })));
+  }
+  function needsMask(text) { return !!maskOn && detectSensitive(text).length > 0; }
+  /* 화면에 보여 줄 글 — 가림이 켜져 있고 '보기'를 누르지 않았으면 민감값만 가린다 */
+  function shownText(text, key) {
+    const s = String(text || '');
+    if (!maskOn || revealed.has(String(key))) return s;
+    if (!detectSensitive(s).length) return s;
+    return maskText(s);
+  }
+  function setMaskOn(on) {
+    maskOn = !!on;
+    store(MASK_LS, maskOn ? '1' : '0');
+    revealed.clear();
+    paintMaskBtn();
+    renderChat(); renderPins(); renderNotice();
+    toast(maskOn ? '🙈 민감정보 가림을 켰습니다' : '👁️ 민감정보 가림을 껐습니다 (원문 그대로 표시)');
+  }
+  function paintMaskBtn() {
+    const b = $('#btnMaskToggle');
+    if (!b) return;
+    b.classList.toggle('is-on', maskOn);
+    b.setAttribute('aria-pressed', maskOn ? 'true' : 'false');
+    b.title = maskOn
+      ? '민감정보 가림 켜짐 — 화면에서 전화번호·계좌번호·비밀번호처럼 보이는 값을 가립니다 (누르면 끔)'
+      : '민감정보 가림 꺼짐 — 원문 그대로 보입니다 (누르면 켬)';
+  }
+  let privacyResolve = null;
+  function askPrivacy(body) {
+    return new Promise(function (res) {
+      const kinds = maskKinds(body);
+      const modal = $('#privacyModal');
+      if (!modal) { res(window.confirm('민감정보로 보입니다: ' + kinds.join(', ') + '\n가려서 보낼까요? (취소 = 그대로 보내기)') ? 'mask' : 'raw'); return; }
+      const list = $('#privacyList');
+      if (list) list.innerHTML = kinds.map(function (k) { return '<li>· ' + esc(k) + '</li>'; }).join('');
+      const prev = $('#privacyPreview');
+      if (prev) prev.textContent = clipText(maskText(body), 240);
+      privacyResolve = res;
+      modal.hidden = false;
+    });
+  }
+  function closePrivacy(choice) {
+    const modal = $('#privacyModal');
+    if (modal) modal.hidden = true;
+    const r = privacyResolve;
+    privacyResolve = null;
+    if (r) r(choice || 'cancel');
+  }
+  /* 입력창 아래 실시간 경고 */
+  function paintPrivacyHint() {
+    const el = $('#privacyHint');
+    if (!el) return;
+    const ta = $('#chatInput');
+    const v = ta ? String(ta.value || '') : '';
+    const kinds = v ? maskKinds(v) : [];
+    if (!kinds.length) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.innerHTML = '🛡️ ' + esc(kinds.join(' · ')) + ' 로 보이는 값이 있습니다 — 보내기 전에 가릴 수 있어요';
+  }
+
+  /* ── ③ @멘션 응답 추적 ── */
+  function knownNames() {
+    const out = [];
+    const push = function (n) {
+      const s = String(n || '').trim();
+      if (!s || s === '미지정') return;
+      if (out.some(function (x) { return nickKeyOf(x) === nickKeyOf(s); })) return;
+      out.push(s);
+    };
+    if (aiOn()) push(aiName());
+    push(BOSS_NAME);
+    ASSIGNEES.forEach(push);
+    (doc.roster || []).forEach(function (r) { push(r && r.name); });
+    liveMembers().forEach(function (p) { push(p && p.name); });
+    return out;
+  }
+  function mentionTokens(text) {
+    const s = String(text || '');
+    const out = [];
+    if (/@\s*모두/.test(s)) out.push('모두');
+    knownNames().forEach(function (n) {
+      const re = new RegExp('@\\s*' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![0-9A-Za-z가-힣ㄱ-ㅎ_])');
+      if (re.test(s)) out.push(n);
+    });
+    return out;
+  }
+  function mentionTargets(m) {
+    const res = { all: false, names: [] };
+    if (!m || m.kind === 'sys') return res;
+    const text = String(m.text || '');
+    res.all = /@\s*모두/.test(text);
+    const push = function (n) {
+      if (!n || n === '모두') return;
+      if (sameNick(n, m.nick)) return;
+      if (res.names.some(function (x) { return nickKeyOf(x) === nickKeyOf(n); })) return;
+      res.names.push(n);
+    };
+    if (res.all) roomMemberNames(false).forEach(push);
+    mentionTokens(text).forEach(push);
+    return res;
+  }
+  /* 그 사람이 이 호출에 답했는가 — 이 글에 답글을 달았거나, 이 글을 부른 사람을 @로 다시 불렀을 때 */
+  function mentionAnswerAt(m, name) {
+    const k = nickKeyOf(name);
+    if (!k) return 0;
+    let at = 0;
+    (doc.chat || []).forEach(function (x) {
+      if (!x || x.kind === 'sys' || x.id === m.id) return;
+      if (nickKeyOf(x.nick) !== k) return;
+      if ((x.at || 0) <= (m.at || 0)) return;
+      const rep = x.reply && String(x.reply.id || '') === String(m.id);
+      const call = new RegExp('@\\s*' + String(m.nick || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(String(x.text || ''));
+      if (rep || call) at = Math.max(at, x.at || 0);
+    });
+    return at;
+  }
+  /* 호출 글 아래 상태 줄 — 답변/확인/미응답 + 경과 시간 */
+  function callChipsHTML(m) {
+    const t = mentionTargets(m);
+    if (!t.all && !t.names.length) return '';
+    let answered = 0;
+    const items = t.names.slice(0, 8).map(function (n) {
+      const ans = mentionAnswerAt(m, n);
+      const ack = ackedBy(m.id, n);
+      const mine = me && sameNick(n, me.name);
+      if (ans || ack) answered++;
+      const when = agoStr(ans || (targetAcks(m.id)[nickKeyOf(n)] || {}).at || m.at);
+      const cls = ans ? 'ok' : (ack ? 'ack' : 'wait');
+      const mark = ans ? '✓답변' : (ack ? '✓확인' : '⏳미응답');
+      const btn = (mine && !ans && !ack)
+        ? '<button class="mt-ack" type="button" data-ackcall="' + esc(m.id) + '" title="이 호출을 확인했다고 남깁니다">확인</button>' : '';
+      return '<span class="mt-chip ' + cls + '" title="@' + esc(n) + ' · ' + (ans ? '답변 ' + when : (ack ? '확인 ' + when : '아직 응답 없음 · ' + when)) + '">' +
+        '@' + esc(n) + ' <b>' + mark + '</b>' + (ans || ack ? ' <i>' + esc(when) + '</i>' : ' <i>' + esc(when) + '</i>') + btn + '</span>';
+    }).join('');
+    const extra = t.names.length > 8 ? '<span class="mt-chip more">외 ' + (t.names.length - 8) + '명</span>' : '';
+    return '<div class="mt-row">' + (t.all ? '<span class="mt-all">@모두</span>' : '') + items + extra +
+      (t.names.length > 1 ? '<span class="mt-sum">' + answered + '/' + t.names.length + ' 응답·확인</span>' : '') + '</div>';
+  }
+
+  /* ── ③ @ 자동완성 · 오타 경고 ── */
+  let mtPopNames = [];
+  let mtPopIdx = -1;
+  let mtTimer = null;
+  let mtPickedAt = 0;
+  function mtToken() {
+    const ta = $('#chatInput');
+    if (!ta) return null;
+    const pos = typeof ta.selectionStart === 'number' ? ta.selectionStart : String(ta.value || '').length;
+    const before = String(ta.value || '').slice(0, pos);
+    const m = before.match(/(^|[\s\n])@([0-9A-Za-z가-힣ㄱ-ㅎ_]{0,12})$/);
+    if (!m) return null;
+    return { start: pos - m[2].length - 1, end: pos, q: m[2] };
+  }
+  function mtCandidates(q) {
+    const k = nickKeyOf(q);
+    const out = [];
+    const push = function (n) {
+      if (!n) return;
+      if (out.some(function (x) { return nickKeyOf(x) === nickKeyOf(n); })) return;
+      if (k && nickKeyOf(n).indexOf(k) < 0) return;
+      out.push(n);
+    };
+    push('모두');
+    if (aiOn()) push(aiName());
+    knownNames().forEach(push);
+    return out.slice(0, 8);
+  }
+  function mtPopOpen() { const el = $('#mentionPop'); return !!(el && !el.hidden); }
+  function closeMentionPop() {
+    const el = $('#mentionPop');
+    if (el) { el.hidden = true; el.innerHTML = ''; }
+    mtPopNames = []; mtPopIdx = -1;
+  }
+  function paintMentionPop() {
+    const el = $('#mentionPop');
+    if (!el) return;
+    const tok = mtToken();
+    if (!tok) { closeMentionPop(); return; }
+    const list = mtCandidates(tok.q);
+    mtPopNames = list;
+    mtPopIdx = list.length ? 0 : -1;
+    if (!list.length) { closeMentionPop(); return; }
+    el.innerHTML = '<div class="mp-h">@ 부를 이름 고르기</div>' + list.map(function (n, i) {
+      return '<button type="button" class="mt-opt' + (i === 0 ? ' is-on' : '') + '" data-mtn="' + esc(n) + '">@' + esc(n) + '</button>';
+    }).join('');
+    el.hidden = false;
+  }
+  function applyMention(name) {
+    const ta = $('#chatInput');
+    const tok = mtToken();
+    if (!ta || !tok) { closeMentionPop(); return; }
+    const v = String(ta.value || '');
+    const ins = '@' + name + ' ';
+    ta.value = v.slice(0, tok.start) + ins + v.slice(tok.end);
+    const pos = tok.start + ins.length;
+    try { ta.setSelectionRange(pos, pos); } catch (e) { /* */ }
+    closeMentionPop();
+    ta.focus();
+    if (ta._grow) ta._grow();
+    paintPrivacyHint();
+  }
+  function mtMove(d) {
+    if (!mtPopOpen() || !mtPopNames.length) return;
+    mtPopIdx = (mtPopIdx + d + mtPopNames.length) % mtPopNames.length;
+    $$('#mentionPop .mt-opt').forEach(function (b, i) { b.classList.toggle('is-on', i === mtPopIdx); });
+  }
+  function mtPick() {
+    if (!mtPopOpen() || mtPopIdx < 0 || !mtPopNames[mtPopIdx]) return false;
+    applyMention(mtPopNames[mtPopIdx]);
+    mtPickedAt = Date.now();
+    return true;
+  }
+  function editDist(a, b) {
+    const s = String(a || ''), t = String(b || '');
+    const n = s.length, m = t.length;
+    if (!n) return m;
+    if (!m) return n;
+    let prev = [];
+    for (let j = 0; j <= m; j++) prev[j] = j;
+    for (let i = 1; i <= n; i++) {
+      const cur = [i];
+      for (let j = 1; j <= m; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (s.charAt(i - 1) === t.charAt(j - 1) ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[m];
+  }
+  function checkMentionTypo() {
+    const box = $('#mentionTypo');
+    if (!box) return;
+    const tok = mtToken();
+    if (!tok || nickKeyOf(tok.q).length < 2) { box.hidden = true; return; }
+    if (mtPopOpen()) { box.hidden = true; return; }   // 자동완성 목록이 열려 있으면 그걸 쓴다
+    const q = nickKeyOf(tok.q);
+    const names = ['모두'].concat(knownNames());
+    if (names.some(function (n) { return nickKeyOf(n) === q; })) { box.hidden = true; return; }
+    let best = '';
+    let bd = 99;
+    names.forEach(function (n) {
+      const d = editDist(q, nickKeyOf(n));
+      if (d < bd) { bd = d; best = n; }
+    });
+    const limit = q.length >= 4 ? 2 : 1;
+    if (!best || bd > limit) { box.hidden = true; return; }
+    box.hidden = false;
+    box.innerHTML = '🤔 <b>@' + esc(tok.q) + '</b> 는 이 방에 없는 이름입니다 — 혹시 <b>@' + esc(best) + '</b>? ' +
+      '<button type="button" class="mt-fix" data-mtfix="' + esc(best) + '">고치기</button>';
+  }
+  function mtSchedule() {
+    clearTimeout(mtTimer);
+    mtTimer = setTimeout(function () { paintMentionPop(); checkMentionTypo(); }, 220);
+  }
+
+  /* ── ⑥ 날짜 구분선 · 입장 알림 묶음 · 보고 표시 ── */
+  function dayKey(t) {
+    const d = new Date(t || Date.now());
+    return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+  }
+  function daySepHTML(t) {
+    const d = new Date(t || Date.now());
+    const wd = ['일', '월', '화', '수', '목', '금', '토'][d.getDay()];
+    const today = dayKey(t) === dayKey(Date.now());
+    const y = new Date(Date.now() - 86400000);
+    const yest = dayKey(t) === dayKey(y.getTime());
+    return '<div class="day-sep"><span>' + d.getFullYear() + '년 ' + (d.getMonth() + 1) + '월 ' + d.getDate() + '일 ' + wd + '요일' +
+      (today ? ' · 오늘' : (yest ? ' · 어제' : '')) + '</span></div>';
+  }
+  function isJoinSys(m) {
+    return !!(m && m.kind === 'sys' && /님이 비서실에 들어왔습니다/.test(String(m.text || '')));
+  }
+  function reportTag(text) {
+    const s = String(text || '');
+    const br = s.match(/^\s*\[([^\]]{1,14})\]/);
+    if (br) return /(완료|보고|예정|진행|검수|공유|결과|요약|긴급|확인|답변|정지|중지)/.test(br[1].trim()) ? br[1].trim() : '';
+    if (/^\s*✅/.test(s)) return '완료';
+    if (/^\s*📋\s*보고/.test(s)) return '보고';
+    return '';
+  }
+  const expandedMsgs = new Set();
+  function isLongText(t) {
+    const s = String(t || '');
+    return s.length > 420 || s.split('\n').length > 10;
+  }
+
   /* ───────────── 렌더: 회의실 ───────────── */
   let replyTo = null;
 
@@ -2185,6 +2714,13 @@
     const noticed = isNoticeMsg(m);
     const hasText = !!String(m.text || '').trim();
     const isDraft = !!m.draft;
+    /* 🛡️ 민감정보는 저장된 글을 고치지 않고 화면에서만 가린다 (보기 버튼으로 이 화면에서만 해제) */
+    const maskKey = 'm:' + m.id;
+    const shown = shownText(m.text, maskKey);
+    const masked = needsMask(m.text) && !revealed.has(maskKey);
+    const longText = hasText && isLongText(m.text) && !expandedMsgs.has(m.id);
+    const rep = reportTag(m.text);
+    const dirKw = isBossMsg(m) ? bossDirectiveKw(m.text) : '';
     /* 사진은 말풍선 안 썸네일로 — 여러 장이면 그리드, 누르면 크게 보기(라이트박스) */
     const pics = msgImages(m);
     const imgHTML = galleryHTML(m, pics);
@@ -2198,16 +2734,30 @@
       const n = reviewDoneCount(m.id);
       metaBits.push('<span class="rv-badge' + (n >= REVIEW_NEED ? ' done' : '') + '" title="초안 검수 완료 ' + n + '/' + REVIEW_NEED + '">🔍 검수 ' + n + '/' + REVIEW_NEED + '</span>');
     }
+    if (dirKw) metaBits.push('<span class="dir-badge" title="대표 지시로 볼 수 있는 말이 들어 있습니다 — 📌 안건으로 고정해 두세요">👑 대표 지시 · ' + esc(dirKw) + '</span>');
+    if (rep) metaBits.push('<span class="rep-badge">📋 ' + esc(rep) + ' 보고</span>');
+    if (masked) metaBits.push('<span class="mask-badge">🙈 민감정보 가림 <button type="button" class="mask-show" data-revealmsg="' + esc(m.id) + '">보기</button></span>');
     if (noticed) metaBits.push('<span class="pin-flag" title="회의실 상단 고정 공지">📌 공지</span>');
     const meta = metaBits.length ? '<div class="meta">' + metaBits.join('') + '</div>' : '';
-    return '<div class="msg ' + (mine ? 'mine' : '') + (isBoss(m.nick) ? ' boss' : '') + (m.ai ? ' ai' : '') + (noticed ? ' is-notice' : '') + (isDraft ? ' is-draft' : '') + '" data-msg="' + esc(m.id) + '">' +
+    return '<div class="msg ' + (mine ? 'mine' : '') + (isBoss(m.nick) ? ' boss' : '') + (m.ai ? ' ai' : '') + (noticed ? ' is-notice' : '') + (isDraft ? ' is-draft' : '') + (rep ? ' is-report' : '') + '" data-msg="' + esc(m.id) + '">' +
       '<span class="ava">' + avatarSVG(charParts(m), 34) + '</span>' +
       '<div class="body">' + meta +
         '<div class="bubble-row"><div class="bubble-col">' + q +
           '<div class="text' + (pics.length ? ' has-pic' : '') + (pics.length && !hasText ? ' pic' : '') +
-            (files.length ? (pics.length ? ' has-files' : ' has-file') : '') + '">' + imgHTML + fileHTML + (hasText ? hl(m.text) : '') + '</div>' +
+            (files.length ? (pics.length ? ' has-files' : ' has-file') : '') + (longText ? ' is-long' : '') + '">' + imgHTML + fileHTML + (hasText ? hl(shown) : '') + '</div>' +
         '</div><span class="time">' + nowStr(m.at) + '</span></div>' +
+      (longText ? '<button class="msg-more" type="button" data-expandmsg="' + esc(m.id) + '">… 더 보기 (' + String(m.text).length + '자)</button>' : '') +
+      (expandedMsgs.has(m.id) && isLongText(m.text) ? '<button class="msg-more less" type="button" data-expandmsg="' + esc(m.id) + '">접기 ▴</button>' : '') +
+      callChipsHTML(m) +
       '<div class="msg-tools">' +
+        (isBossMsg(m)
+          ? (function () {
+              const dp = directivePinOf(m);
+              return '<button class="rx boss-pin' + (dp ? ' on' : '') + '" type="button" data-pindir="' + esc(m.id) + '"' +
+                ' title="' + (dp ? '안건 목록에 고정됨' : '대표 지시를 📌 안건으로 고정하고 전원 확인을 받습니다') + '">' +
+                '<span class="rx-e">' + (dp ? '📌' : '👑') + '</span><span class="rx-l">' + (dp ? '지시 고정됨' : '지시 고정') + '</span></button>';
+            })()
+          : '') +
         '<button class="rx copy-btn" type="button" data-copymsg="' + esc(m.id) + '" title="이 글 본문을 클립보드에 복사">' +
           '<span class="rx-e">📋</span><span class="rx-l">복사</span></button>' +
         '<button class="rx reply-btn" type="button" data-reply="' + esc(m.id) + '" title="이 글에 답글 달기">' +
@@ -2227,6 +2777,34 @@
         '<button class="rx del-btn" type="button" data-delmsg="' + esc(m.id) + '" title="이 메시지 지우기">' +
           '<span class="rx-e">🗑️</span><span class="rx-l">삭제</span></button>' +
       '</div></div></div>';
+  }
+
+  /* 회의실 목록 HTML — 날짜 구분선을 넣고, 연속 입장 알림은 한 줄로 묶는다 */
+  function chatListHTML(list) {
+    let out = '';
+    let lastDay = '';
+    let i = 0;
+    while (i < list.length) {
+      const m = list[i];
+      if (!m) { i++; continue; }
+      const dk = dayKey(m.at);
+      if (dk !== lastDay) { out += daySepHTML(m.at); lastDay = dk; }
+      if (isJoinSys(m)) {
+        let j = i;
+        const run = [];
+        while (j < list.length && isJoinSys(list[j]) && dayKey(list[j].at) === dk) { run.push(list[j]); j++; }
+        if (run.length >= 2) {
+          const names = run.map(function (x) { return String(x.text || '').replace(/\s*님이 비서실에 들어왔습니다[\s\S]*$/, ''); }).filter(Boolean);
+          out += '<details class="sys-group"><summary>🚪 입장 알림 ' + run.length + '건 · ' + nowStr(run[0].at) + '~' + nowStr(run[run.length - 1].at) + '</summary>' +
+            '<div class="sg-body">' + names.map(function (n) { return '<span class="sg-line">' + esc(n) + '</span>'; }).join('') + '</div></details>';
+          i = j;
+          continue;
+        }
+      }
+      out += chatMsgHTML(m);
+      i++;
+    }
+    return out;
   }
 
   /* ───────────── 회의실 글 청소 · 삭제 ───────────── */
@@ -2477,7 +3055,7 @@
       const hidden = total - visible.length;
       log.innerHTML = (hidden > 0
         ? '<button class="chat-more" type="button" data-more="1">↑ 이전 대화 더 보기 (' + hidden + '건)</button>'
-        : '') + visible.map(chatMsgHTML).join('');
+        : '') + chatListHTML(visible);
     }
     if (o.keepScroll) return;
     if (wasBottom) scrollChatBottom();
@@ -3183,9 +3761,22 @@
     lbList = []; lbIdx = 0; lbMsg = null;
   }
 
-  function sendChat(text) {
+  async function sendChat(text) {
     if (!me) return;
-    const body = clipTextKeep(text, CHAT_TEXT_MAX);
+    let body = clipTextKeep(text, CHAT_TEXT_MAX);
+    /* 🛡️ 민감정보가 들어 있으면 보내기 전에 한 번 묻는다 — 가려서 / 그대로 / 취소 */
+    if (body && maskOn) {
+      const kinds = maskKinds(body);
+      if (kinds.length) {
+        const pick = await askPrivacy(body);
+        if (pick === 'cancel') {
+          const ta = $('#chatInput');
+          if (ta && !ta.value) { ta.value = text; if (ta._grow) ta._grow(); paintMentionPop(); paintPrivacyHint(); }
+          return;
+        }
+        if (pick === 'mask') { body = maskText(body); toast('🙈 민감정보를 가려서 보냈습니다'); }
+      }
+    }
     const imgs = pendingImgs.slice();
     const files = pendingFiles.slice();
     if (!body && !imgs.length && !files.length) return;
@@ -3254,7 +3845,7 @@
     if (!n || !n.text) { bar.hidden = true; return; }
     bar.hidden = false;
     const t = $('#noticeText');
-    if (t) t.textContent = n.text;
+    if (t) t.textContent = shownText(n.text, 'notice');
     const w = $('#noticeWho');
     if (w) w.textContent = '— ' + (n.nick || '피클') + ' · ' + nowStr(n.at);
     const u = $('#btnNoticeUnpin');
@@ -3356,14 +3947,58 @@
     toast('💻 작업실 「오늘 할 일」에 추가했습니다' + (who ? ' · 담당자 ' + who + ' (멘션에서 자동 지정)' : '') + ' · ' + clipText(title, 24), 3600);
   }
 
+  /* 📌 안건 카드의 ✅ 확인 체크 — 방에 있는 피클마다 확인/미확인 */
+  function pinAckHTML(p) {
+    const members = pinMembers();
+    if (!members.length) return '<div class="pin-acks"><span class="pa-empty">확인할 피클이 아직 없습니다 (접속하면 여기에 표시)</span></div>';
+    const done = members.filter(function (n) { return ackedBy(p.id, n); });
+    const allDone = done.length >= members.length;
+    const chips = members.slice(0, 8).map(function (n) {
+      const ok = ackedBy(p.id, n);
+      const rec = targetAcks(p.id)[nickKeyOf(n)] || null;
+      return '<span class="pa-chip' + (ok ? ' ok' : '') + '" title="' + esc(n) + (ok ? ' · 확인 ' + agoStr(rec && rec.at) : ' · 아직 확인 전') + '">' +
+        (ok ? '✅ ' : '☐ ') + esc(n) + (ok && rec && rec.note ? ' <i>' + esc(rec.note) + '</i>' : '') + '</span>';
+    }).join('');
+    const extra = members.length > 8 ? '<span class="pa-chip more">외 ' + (members.length - 8) + '명</span>' : '';
+    const mineDone = !!(me && ackedBy(p.id, me.name));
+    const btn = (me && !mineDone) ? '<button class="pa-btn" type="button" data-ackpin="' + esc(p.id) + '">🙋 확인</button>' : '';
+    return '<div class="pin-acks">' +
+      '<div class="pa-head"><b>✅ 확인 ' + done.length + '/' + members.length + '</b>' +
+        (allDone ? '<span class="pa-all">전원 확인 완료</span>' : '') + btn + '</div>' +
+      '<div class="pa-list">' + chips + extra + '</div></div>';
+  }
   function renderPins() {
     const ul = $('#pinList');
     if (!ul) return;
-    if (!doc.pins.length) { ul.innerHTML = '<li style="background:#fbf8f1;border-style:dashed;color:#8a7a5f">고정된 안건이 없습니다.</li>'; return; }
-    ul.innerHTML = doc.pins.map(function (p) {
-      return '<li><span class="pin-txt">' + esc(p.text) + '<span class="by">' + esc(p.nick || '피클') + ' · ' + nowStr(p.at) + '</span></span>' +
+    if (!doc.pins.length) { ul.innerHTML = '<li style="background:#fbf8f1;border-style:dashed;color:#8a7a5f">고정된 안건이 없습니다.<br><span class="hint small">대표님 지시 글의 👑 지시 고정을 누르면 전원 확인 체크와 함께 여기에 남습니다.</span></li>'; return; }
+    const list = doc.pins.slice().sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+    ul.innerHTML = list.map(function (p) {
+      const dir = p.kind === 'directive';
+      const kw = p.kw || '';
+      const head = (dir ? '<span class="pin-kind dir">👑 대표 지시</span>' : (p.kind === 'agenda' ? '<span class="pin-kind">📌 안건</span>' : '')) +
+        (kw ? '<span class="pin-kind stop">⛔ ' + esc(kw) + '</span>' : '') +
+        (p.msgId ? '<button class="pin-goto" type="button" data-pingoto="' + esc(p.msgId) + '" title="원문 글 보기">원문 ↗</button>' : '');
+      return '<li class="' + (dir ? 'is-dir' : '') + '"><span class="pin-txt">' + (head ? '<span class="pin-head">' + head + '</span>' : '') +
+        esc(shownText(p.text, 'p:' + p.id)) + '<span class="by">' + esc(p.nick || '피클') + ' · ' + nowStr(p.at) + '</span></span>' +
+        (p.kind ? pinAckHTML(p) : '') +
         '<button class="icon-btn" data-unpin="' + esc(p.id) + '" title="고정 해제">✕</button></li>';
     }).join('');
+  }
+  /* 대표 지시·안건 글을 📌 안건으로 한 번에 고정 (원문 글과 연결) */
+  function pinDirective(m, kind) {
+    if (!me) { openOnboard(true); return; }
+    if (!m || m.kind === 'sys') return;
+    const exist = (doc.pins || []).find(function (p) { return p && p.msgId && String(p.msgId) === String(m.id); });
+    if (exist) { toast('이미 📌 안건에 고정된 글입니다'); return; }
+    const kw = bossDirectiveKw(m.text);
+    const p = {
+      id: rid('p'), text: clipTextKeep(m.text, 300) || '(내용 없음)', nick: m.nick || '피클', by: m.by || '',
+      at: Date.now(), kind: kind || (isBossMsg(m) ? 'directive' : 'agenda'), msgId: m.id, kw: kw
+    };
+    doc.pins.push(p);
+    saveLocal(); renderPins(); repaintChatKeepScroll();
+    dbPinPut(p); publishState(60);
+    toast((p.kind === 'directive' ? '👑 대표 지시를' : '📌 글을') + ' 안건에 고정했습니다 · 확인 체크가 시작됩니다', 3200);
   }
   function normaliseUrl(v) {
     let s = String(v || '').trim();
@@ -3447,6 +4082,21 @@
       '<button class="chip watchcopy" type="button" data-watchcopy="' + esc(t.assignee) + '" title="' + esc(t.assignee) +
         ' 채팅창에 붙여 넣을 감시 지시문을 복사합니다">📋 감시 지시문</button>';
   }
+  /* 📅 마감일 — 지났으면 빨강, 오늘·임박이면 주황 */
+  function dueDays(d) {
+    if (!d) return null;
+    const t = new Date(String(d) + 'T23:59:59').getTime();
+    if (!isFinite(t)) return null;
+    return Math.ceil((t - Date.now()) / 86400000);
+  }
+  function dueChipHTML(t, col) {
+    if (!t || !t.dueDate) return '';
+    const dd = dueDays(t.dueDate);
+    const cls = col === 'done' ? 'done' : (dd < 0 ? 'over' : (dd === 0 ? 'today' : (dd <= 2 ? 'soon' : '')));
+    const label = String(t.dueDate).slice(5).replace('-', '/');
+    const when = dd == null ? '' : (dd < 0 ? 'D+' + Math.abs(dd) : (dd === 0 ? '오늘' : 'D-' + dd));
+    return '<button class="t-due ' + cls + '" type="button" data-due="' + esc(t.id) + '" title="마감일 바꾸기 (' + esc(t.dueDate) + ')">📅 ' + esc(label) + (when ? ' · ' + when : '') + '</button>';
+  }
   function renderWork() {
     const cols = { todo: [], doing: [], done: [] };
     doc.tasks.forEach(function (t) { if (taskVisible(t)) (cols[t.status] || cols.todo).push(t); });
@@ -3495,6 +4145,7 @@
             (k === 'todo' ? '<button class="t-check" type="button" data-start="' + esc(t.id) + '" title="담당 AI를 넣어 바로 실행" aria-label="일감 바로 실행">☐</button>' : '') +
             '<span class="t-name">' + esc(t.title) + '</span></div>' +
           '<div class="t-linkrow">' + link + '</div>' +
+          (t.dueDate ? '<div class="t-duerow">' + dueChipHTML(t, k) + '</div>' : '') +
           ((aiState || urgentPill) ? '<div class="t-ai">' + urgentPill + aiState + '</div>' : '') +
           lastLine +
           (t.resultSummary ? '<div class="t-sum" title="AI·담당자 결과 요약">' + esc(t.resultSummary) + '</div>' : '') +
@@ -3534,33 +4185,70 @@
   }
   function cafeSig(item) {
     return {
+      title: String((item && item.title) || ''),
       kws: normKwList(item && item.keywords).map(cafeKwNorm).filter(function (k) { return k.length >= 2; }),
       words: cafeWords(item && item.title)
     };
   }
-  /* 두 글의 핵심 키워드·제목 단어가 겹치면 겹친 말을 돌려준다 */
-  function cafeOverlap(a, b) {
-    const out = [];
+  function cafeLastTouch(it) { return Math.max((it && it.at) || 0, (it && it.updatedAt) || 0); }
+  function cafeGeneric(w) { return CAFE_GENERIC.indexOf(String(w || '').toLowerCase()) >= 0; }
+  /* 같은 검색 의도로 묶이는 말인지 (예: 포장이사 · 반포장) */
+  function cafeIntentOf(w) {
+    const k = String(w || '').toLowerCase();
+    for (let i = 0; i < CAFE_INTENT.length; i++) if (CAFE_INTENT[i].indexOf(k) >= 0) return i;
+    return -1;
+  }
+  function cafeBigrams(s) {
+    const t = String(s || '').toLowerCase().replace(/[^0-9a-z가-힣]+/g, '');
+    const out = new Set();
+    for (let i = 0; i < t.length - 1; i++) out.add(t.slice(i, i + 2));
+    return out;
+  }
+  function cafeSimilarTitle(a, b) {
+    const A = cafeBigrams(a), B = cafeBigrams(b);
+    if (!A.size || !B.size) return 0;
+    let hit = 0;
+    A.forEach(function (x) { if (B.has(x)) hit++; });
+    return hit / Math.min(A.size, B.size);
+  }
+  /* 두 글의 겹침을 강한 겹침(키워드 일치·같은 검색 의도)과 약한 겹침(제목 단어)으로 나눠 본다.
+     뜻이 너무 넓은 말(이사·후기·글 …)은 약한 겹침에서만 빼서 인기 없는 오탐을 줄인다. */
+  function cafeMatch(a, b) {
+    const out = { strong: [], weak: [], sim: cafeSimilarTitle(a.title, b.title) };
+    const add = function (arr, w) { if (w && arr.indexOf(w) < 0) arr.push(w); };
+    const opposite = function (list) { return b.kws.concat(b.words); };
     a.kws.forEach(function (k) {
-      if (b.kws.some(function (x) { return x === k || x.indexOf(k) >= 0 || k.indexOf(x) >= 0; })) { out.push(k); return; }
-      if (b.words.some(function (w) { return w.indexOf(k) >= 0 || k.indexOf(w) >= 0; })) out.push(k);
+      if (b.kws.some(function (x) { return x === k; })) { add(out.strong, k); return; }
+      if (k.length >= 4 && b.kws.some(function (x) { return x.indexOf(k) >= 0 || k.indexOf(x) >= 0; })) { add(out.strong, k); return; }
+      const gi = cafeIntentOf(k);
+      if (gi >= 0 && opposite().some(function (x) { return cafeIntentOf(x) === gi; })) { add(out.strong, k); return; }
+      if (!cafeGeneric(k) && k.length >= 3 && b.words.some(function (w) { return w === k || w.indexOf(k) >= 0; })) add(out.weak, k);
     });
     a.words.forEach(function (w) {
-      if (a.kws.indexOf(w) >= 0) return;
-      if (b.words.indexOf(w) >= 0 || b.kws.some(function (k) { return k.indexOf(w) >= 0; })) out.push(w);
+      if (a.kws.some(function (k) { return k === w || k.indexOf(w) >= 0; })) return;
+      if (w.length < 3 || cafeGeneric(w)) return;
+      if (b.words.some(function (x) { return x === w; })) { add(out.weak, w); return; }
+      const gi = cafeIntentOf(w);
+      if (gi >= 0 && opposite().some(function (x) { return cafeIntentOf(x) === gi; })) add(out.strong, w);
     });
-    return Array.from(new Set(out));
+    return out;
   }
+  /* 중복 경고 기준 — ① 키워드·검색 의도가 겹칠 때 ② 제목 단어가 2개 이상 겹칠 때 ③ 제목이 절반 이상 비슷할 때 */
   function cafeDupes(draft, ignoreId) {
     const a = cafeSig(draft);
     const hits = [];
     if (!a.kws.length && !a.words.length) return hits;
     (doc.cafe || []).forEach(function (it) {
       if (!it || it.id === ignoreId) return;
-      const words = cafeOverlap(a, cafeSig(it));
-      if (words.length) hits.push({ item: it, words: words });
+      const m = cafeMatch(a, cafeSig(it));
+      const strong = m.strong.length;
+      const weak = m.weak.length;
+      const sim = m.sim;
+      if (!strong && weak < 2 && sim < 0.45) return;
+      const words = m.strong.concat(m.weak).slice(0, 5);
+      hits.push({ item: it, words: words, strong: strong, weak: weak, sim: sim, score: strong * 2 + weak + (sim >= 0.6 ? 2 : (sim >= 0.45 ? 1 : 0)) });
     });
-    hits.sort(function (x, y) { return y.words.length - x.words.length; });
+    hits.sort(function (x, y) { return (y.score || 0) - (x.score || 0); });
     return hits;
   }
   function readCafeForm() {
@@ -3575,6 +4263,11 @@
       url: normaliseUrl(val('#cafeUrl'))
     };
   }
+  function cafeDupWhy(h) {
+    if (h.strong) return '키워드·검색 의도 겹침';
+    if (h.weak >= 2) return '제목 단어 겹침';
+    return '제목이 비슷';
+  }
   function paintCafeDup() {
     const box = $('#cafeDupBanner');
     if (!box) return;
@@ -3584,7 +4277,7 @@
     box.innerHTML = '<b>⚠️ 중복 의심: ' + hits.length + '건</b>' +
       hits.slice(0, 3).map(function (h) {
         return '<span class="dup-hit">· 「' + esc(clipText(h.item.title, 34)) + '」 (' + esc(h.item.author || '작성자 미상') +
-          ' · ' + esc(cafeDateStr(h.item.at)) + ') — <b>' + esc(h.words.slice(0, 3).join(', ')) + '</b> 겹침</span>';
+          ' · ' + esc(cafeDateStr(h.item.at)) + ') — <b>' + esc(h.words.slice(0, 3).join(', ')) + '</b> ' + esc(cafeDupWhy(h)) + '</span>';
       }).join('') +
       (hits.length > 3 ? '<span class="dup-hit">· 외 ' + (hits.length - 3) + '건 더</span>' : '');
   }
@@ -3598,14 +4291,15 @@
         '<span class="ci-status ' + (done ? 'done' : 'plan') + '">' + esc(it.status) + '</span>' +
         '<span class="ci-author"><span class="ava">' + avatarSVG({ style: meta.style, color: meta.color, exp: 'smile' }, 18) + '</span>' + esc(author) + '</span>' +
         (it.board ? '<span class="ci-board">' + esc(it.board) + '</span>' : '') +
-        '<span class="ci-date">' + esc(cafeDateStr(it.at)) + ' ' + esc(nowStr(it.at)) + '</span>' +
+        '<span class="ci-date">' + esc(cafeDateStr(it.at)) + ' ' + esc(nowStr(it.at)) +
+          (((it.updatedAt || 0) > (it.at || 0) + 60000) ? ' · 수정 ' + esc(cafeDateStr(it.updatedAt)) + ' ' + esc(nowStr(it.updatedAt)) : '') + '</span>' +
       '</div>' +
       '<div class="ci-title">' + esc(it.title) + '</div>' +
       ((it.keywords && it.keywords.length)
         ? '<div class="ci-kws">' + it.keywords.map(function (k) { return '<span class="ci-kw">#' + esc(k) + '</span>'; }).join('') + '</div>'
         : '') +
       (hits.length
-        ? '<div class="ci-dup">⚠️ 중복 의심: 「' + esc(clipText(hits[0].item.title, 28)) + '」 ' + esc(hits[0].words.slice(0, 3).join(', ')) + ' 겹침</div>'
+        ? '<div class="ci-dup">⚠️ 중복 의심: 「' + esc(clipText(hits[0].item.title, 28)) + '」 ' + esc(hits[0].words.slice(0, 3).join(', ')) + ' ' + esc(cafeDupWhy(hits[0])) + '</div>'
         : '') +
       (it.url
         ? '<div><a class="ci-link" href="' + esc(it.url) + '" target="_blank" rel="noopener noreferrer">🔗 ' + esc(linkHost(it.url)) + '</a></div>'
@@ -3617,10 +4311,24 @@
         '<button type="button" class="danger" data-cdel="' + esc(it.id) + '">🗑️ 삭제</button>' +
       '</div></div>';
   }
+  /* 📣 카페 보드 → 회의실 한 줄 요약 (긴 글을 통째로 붙여 넣지 않고 요약만 남긴다) */
+  function cafeSummaryText(it) {
+    if (!it) return '';
+    const kw = (it.keywords || []).slice(0, 4);
+    return '[카페 보드] ' + (it.author || '피클') + ' · ' + (it.board || '게시판') + ' · ' + clipText(it.title || '(제목 없음)', 70) +
+      (kw.length ? ' · #' + kw.join(' #') : '') + ' · ' + (it.status || '예정');
+  }
+  function paintCafeSummary() {
+    const box = $('#cafeSummaryPreview');
+    if (!box) return;
+    const chk = $('#cafePostSummary');
+    box.textContent = cafeSummaryText(readCafeForm());
+    box.hidden = !(chk && chk.checked);
+  }
   function renderCafe() {
     const listEl = $('#cafeList');
     if (!listEl) return;
-    const items = (doc.cafe || []).slice().sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+    const items = (doc.cafe || []).slice().sort(function (a, b) { return cafeLastTouch(b) - cafeLastTouch(a); });
     const planN = items.filter(function (x) { return x.status === '예정'; }).length;
     const doneN = items.length - planN;
     const put = function (sel, v) { const el = $(sel); if (el) el.textContent = String(v); };
@@ -3665,6 +4373,7 @@
     const btn = $('#btnCafeSave'); if (btn) btn.textContent = '등록';
     const cancel = $('#btnCafeCancel'); if (cancel) cancel.hidden = true;
     const box = $('#cafeDupBanner'); if (box) { box.hidden = true; box.innerHTML = ''; }
+    paintCafeSummary();
   }
   function saveCafe(ev) {
     if (ev) ev.preventDefault();
@@ -3697,6 +4406,12 @@
       upsertColl('cafe', item, 'updatedAt', null);
       dbCafePut(item);
       toast('📝 카페 글을 등록했습니다' + (hits.length ? ' · 중복 의심 ' + hits.length + '건' : ''), 3000);
+      /* 📣 회의실에 긴 글 대신 한 줄 요약만 남기는 연동 (체크했을 때만) */
+      if ($('#cafePostSummary') && $('#cafePostSummary').checked) {
+        const line = cafeSummaryText(item);
+        const posted = postRoomMessage(line);
+        if (posted) toast('📣 회의실에 한 줄 요약을 남겼습니다', 2600);
+      }
       /* 📣 자동 소집 — 새 글(예정 글)이 등록되면 관련 AI를 회의실로 부른다 */
       const rr = normRules(doc.rules);
       if (rr.events.cafePost && (item.status === '예정' || !item.status)) {
@@ -4943,6 +5658,23 @@
       if (more) { e.preventDefault(); moreChat(); return; }
       const cp = e.target.closest('[data-copymsg]');
       if (cp) { e.preventDefault(); copyChatMsg(cp.dataset.copymsg); return; }
+      /* 🛡️ 민감정보 보기(이 화면만) · ⑥ 장문 접기/펼치기 · ③ 호출 확인 */
+      const rev = e.target.closest('[data-revealmsg]');
+      if (rev) { e.preventDefault(); revealed.add('m:' + rev.dataset.revealmsg); repaintChatKeepScroll(); return; }
+      const exm = e.target.closest('[data-expandmsg]');
+      if (exm) {
+        e.preventDefault();
+        const id = exm.dataset.expandmsg;
+        if (expandedMsgs.has(id)) expandedMsgs.delete(id); else expandedMsgs.add(id);
+        repaintChatKeepScroll();
+        return;
+      }
+      const ackc = e.target.closest('[data-ackcall]');
+      if (ackc) { e.preventDefault(); putAck(ackc.dataset.ackcall, '확인'); return; }
+      const pdir = e.target.closest('[data-pindir]');
+      if (pdir) { e.preventDefault(); pinDirective(findMsg(pdir.dataset.pindir), 'directive'); return; }
+      const pgo = e.target.closest('[data-pingoto]');
+      if (pgo) { e.preventDefault(); setView('meeting'); gotoMsg(pgo.dataset.pingoto); return; }
       const im = e.target.closest('[data-img]');
       if (im) { e.preventDefault(); openLightbox(im.dataset.img, im.dataset.idx || 0); return; }
       const fv = e.target.closest('[data-fileview]');
@@ -5003,8 +5735,12 @@
     if (cafeCancel) cafeCancel.addEventListener('click', function () { resetCafeForm(); toast('수정을 취소했습니다'); });
     ['#cafeTitle', '#cafeKeywords', '#cafeBoard', '#cafeAuthor'].forEach(function (sel) {
       const el = $(sel);
-      if (el) el.addEventListener('input', paintCafeDup);
+      if (el) el.addEventListener('input', function () { paintCafeDup(); paintCafeSummary(); });
     });
+    const csp = $('#cafeStatusPick');
+    if (csp) csp.addEventListener('change', paintCafeSummary);
+    const cps = $('#cafePostSummary');
+    if (cps) cps.addEventListener('change', paintCafeSummary);
     const csf = $('#cafeStatusFilter');
     if (csf) csf.addEventListener('click', function (e) {
       const b = e.target.closest('[data-cstatus]');
@@ -5026,6 +5762,44 @@
       if (tg) { toggleCafeStatus(tg.dataset.ctoggle); return; }
       const cdl = e.target.closest('[data-cdel]');
       if (cdl) { deleteCafe(cdl.dataset.cdel); return; }
+    });
+
+    /* 🛡️ 민감정보 보내기 전 확인 · 🙈 가림 켜고 끄기 */
+    const pvMask = $('#btnPrivMask');
+    if (pvMask) pvMask.addEventListener('click', function () { closePrivacy('mask'); });
+    const pvRaw = $('#btnPrivRaw');
+    if (pvRaw) pvRaw.addEventListener('click', function () { closePrivacy('raw'); });
+    const pvCancel = $('#btnPrivCancel');
+    if (pvCancel) pvCancel.addEventListener('click', function () { closePrivacy('cancel'); });
+    const pvModal = $('#privacyModal');
+    if (pvModal) pvModal.addEventListener('click', function (e) { if (e.target === pvModal) closePrivacy('cancel'); });
+    const maskBtn = $('#btnMaskToggle');
+    if (maskBtn) maskBtn.addEventListener('click', function () { setMaskOn(!maskOn); paintMaskBtn(); });
+    /* ⋯ 더보기 — 모바일에서 회의실 도구를 접고 판다 */
+    const moreBtn = $('#btnCleanMore');
+    if (moreBtn) moreBtn.addEventListener('click', function () {
+      const bar = $('.chat-clean');
+      if (!bar) return;
+      const open = !bar.classList.contains('is-open');
+      bar.classList.toggle('is-open', open);
+      moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      moreBtn.classList.toggle('is-on', open);
+    });
+    /* @ 자동완성 목록 · 오타 교정 */
+    const popEl = $('#mentionPop');
+    if (popEl) popEl.addEventListener('mousedown', function (e) {
+      const b = e.target.closest('[data-mtn]');
+      if (!b) return;
+      e.preventDefault();
+      applyMention(b.dataset.mtn);
+    });
+    const typoEl = $('#mentionTypo');
+    if (typoEl) typoEl.addEventListener('click', function (e) {
+      const b = e.target.closest('[data-mtfix]');
+      if (!b) return;
+      e.preventDefault();
+      applyMention(b.dataset.mtfix);
+      typoEl.hidden = true;
     });
 
     /* 👤 담당자 지정 모달 */
@@ -5301,9 +6075,34 @@
       };
       ta._grow = grow;
       ta.addEventListener('input', grow);
+      /* ✍️ 작성 중 표시 · 🛡️ 입력 중 민감정보 경고 · @ 자동완성 */
+      ta.addEventListener('input', function () {
+        typingAt = Date.now();
+        paintPrivacyHint();
+        mtSchedule();
+        if (Date.now() - (publishPresence._typingAt || 0) > 2500) {
+          publishPresence._typingAt = Date.now();
+          publishPresence(true);
+        }
+      });
+      ta.addEventListener('blur', function () { setTimeout(closeMentionPop, 200); });
+      /* @ 목록이 열려 있으면 ↑↓·Enter·Esc 는 목록 조작에 쓴다 (전송보다 먼저 처리) */
+      ta.addEventListener('keydown', function (e) {
+        if (!mtPopOpen()) return;
+        if (e.key === 'ArrowDown') { e.preventDefault(); mtMove(1); return; }
+        if (e.key === 'ArrowUp') { e.preventDefault(); mtMove(-1); return; }
+        if (e.key === 'Enter' || e.key === 'Tab') {
+          if (e.isComposing || e.keyCode === 229) return;
+          e.preventDefault();
+          mtPick();
+          return;
+        }
+        if (e.key === 'Escape') { e.preventDefault(); closeMentionPop(); }
+      });
       ta.addEventListener('paste', function (e) { pickImageFromPaste(e); });
       ta.addEventListener('keydown', function (e) {
         if (e.key !== 'Enter') return;
+        if (Date.now() - mtPickedAt < 400) return;   // 방금 @이름을 골랐으면 전송하지 않는다
         if (e.isComposing || e.keyCode === 229) return;   // 한글 조합 중 Enter 무시
         if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
         if (softKeyboard()) return;                         // 모바일은 Enter = 줄바꿈, 전송은 버튼
@@ -5330,12 +6129,16 @@
       e.preventDefault();
       const v = $('#pinInput').value.trim();
       if (!v || !me) return;
-      const p = { id: rid('p'), text: v, nick: me.name, by: clientId, at: Date.now() };
+      const p = { id: rid('p'), text: v, nick: me.name, by: clientId, at: Date.now(), kind: 'agenda' };
       doc.pins.push(p);
       $('#pinInput').value = '';
       saveLocal(); renderPins(); dbPinPut(p); publishState(60);
     });
     $('#pinList').addEventListener('click', function (e) {
+      const ak = e.target.closest('[data-ackpin]');
+      if (ak) { e.preventDefault(); putAck(ak.dataset.ackpin, '확인'); return; }
+      const pg = e.target.closest('[data-pingoto]');
+      if (pg) { e.preventDefault(); setView('meeting'); gotoMsg(pg.dataset.pingoto); return; }
       const b = e.target.closest('[data-unpin]'); if (!b) return;
       const pid = b.dataset.unpin;
       doc.pins = doc.pins.filter(function (p) { return p.id !== pid; });
@@ -5358,18 +6161,21 @@
       if (picked === ASSIGN_CUSTOM) { toast('담당자를 직접 입력하려면 목록에서 「＋ 직접 입력…」을 다시 골라 주세요'); return; }
       const meta = assigneeMeta(who);
       const urgent = !!($('#taskUrgent') && $('#taskUrgent').checked);
+      const dueRaw = $('#taskDue') ? String($('#taskDue').value || '') : '';
+      const due = /^\d{4}-\d{2}-\d{2}$/.test(dueRaw) ? dueRaw : '';
       const task = addTaskRecord(v, {
         link: link || '',
         assignee: who, assigneeId: '',
         assigneeColor: meta.color, assigneeStyle: meta.style, assigneeConsonant: '',
-        urgent: urgent
+        urgent: urgent, dueDate: due
       });
       $('#taskInput').value = '';
       if ($('#taskLink')) $('#taskLink').value = '';
+      if ($('#taskDue')) $('#taskDue').value = '';
       if ($('#taskAssignee')) $('#taskAssignee').value = '미지정';
       if ($('#taskUrgent')) $('#taskUrgent').checked = false;
       saveLocal(); renderWork(); publishState(60);
-      toast((link ? '일감을 등록하고 결과 링크도 붙였습니다' : '일감을 등록했습니다') + (urgent ? ' · 🔥 긴급' : '') + (who ? ' · 담당자 ' + who : ''));
+      toast((link ? '일감을 등록하고 결과 링크도 붙였습니다' : '일감을 등록했습니다') + (due ? ' · 📅 ' + due : '') + (urgent ? ' · 🔥 긴급' : '') + (who ? ' · 담당자 ' + who : ''));
       /* 📣 자동 소집 — 긴급 일감이 등록되면 관련 AI를 부른다 */
       const rr = normRules(doc.rules);
       if (urgent && rr.events.urgentTask) setTimeout(function () { summonMeeting('urgent', { text: v }); }, 500);
@@ -5410,7 +6216,21 @@
       const lk = e.target.closest('[data-link]');
       const as = e.target.closest('[data-assign]');
       const st = e.target.closest('[data-start]');
+      const du = e.target.closest('[data-due]');
       if (st) { startTask(st.dataset.start); return; }
+      if (du) {
+        const task = doc.tasks.find(function (x) { return x.id === du.dataset.due; });
+        if (!task) return;
+        const raw = window.prompt('마감일 (YYYY-MM-DD) — 비우고 확인을 누르면 마감일을 지웁니다.', task.dueDate || '');
+        if (raw == null) return;
+        const v = String(raw).trim();
+        if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) { toast('YYYY-MM-DD 형식으로 넣어 주세요 (예: 2026-12-20)'); return; }
+        task.dueDate = v;
+        task.updatedAt = Date.now();
+        saveLocal(); renderWork(); dbTaskPut(task); publishState(60);
+        toast(v ? '📅 마감일을 ' + v + '로 저장했습니다' : '마감일을 지웠습니다');
+        return;
+      }
       if (as) { openAssignModal(as.dataset.assign); return; }
       const ho = e.target.closest('[data-handoff]');
       if (ho) {
@@ -5567,6 +6387,7 @@
         closeFileView();
         if (me) $('#onboard').hidden = true;
         if (replyTo) clearReply();
+        if (privacyResolve) closePrivacy('cancel');
         if (bigChat && !modalOpen) setBigChat(false);
       }
     });
@@ -5616,6 +6437,24 @@
     });
     if (changed) { renderChars(); renderPeople(); scheduleRosterSync(); }
     purgeStaleRoster(t);
+    pruneAcks(t);
+  }
+  /* ✅ 확인 기록이 무한정 쌓이지 않게 — 사라진 대상이나 두 달 지난 기록은 로컬에서만 정리 */
+  function pruneAcks(t) {
+    if (!doc.acks) return;
+    const now = t || Date.now();
+    const ids = new Set((doc.chat || []).map(function (m) { return String(m.id); }).concat((doc.pins || []).map(function (p) { return String(p.id); })));
+    let changed = false;
+    Object.keys(doc.acks).forEach(function (id) {
+      const rec = doc.acks[id] || {};
+      let last = 0;
+      Object.keys(rec).forEach(function (k) { last = Math.max(last, (rec[k] && rec[k].at) || 0); });
+      if ((!ids.has(String(id)) && now - last > 7 * 86400000) || now - last > 60 * 86400000) {
+        delete doc.acks[id];
+        changed = true;
+      }
+    });
+    if (changed) saveLocal();
   }
 
   /* 1시간 넘게 안 보인 접속 기록은 명단에서 지우고, DB의 rosterMap 키도 함께 정리한다
@@ -5660,6 +6499,9 @@
     applyMeetMap();
     window.addEventListener('resize', function () { fitChatHeight(); });
     renderLockUi();
+    paintMaskBtn();
+    paintPrivacyHint();
+    paintCafeSummary();
     const lockedNow = lockOn() && !unlocked();
     if (lockedNow) { if ($('#lockPw')) $('#lockPw').focus(); }
     else if (!me) openOnboard(true);
