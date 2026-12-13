@@ -127,7 +127,8 @@
   };
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const nowStr = (t) => {
-    const d = new Date(t || Date.now());
+    const d = new Date(t == null ? Date.now() : t);
+    if (isNaN(d.getTime())) return '';
     return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
   };
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
@@ -327,7 +328,7 @@
     out.title = clipTextKeep(out.title, 120);
     out.assignee = String(out.assignee || '').trim().slice(0, 16);
     out.link = String(out.link || '').slice(0, 500);
-    out.updatedAt = out.updatedAt || out.at || Date.now();
+    out.updatedAt = Number(out.updatedAt) || Number(out.at) || Date.now();
     /* 🤖 AI 자동 처리 상태 — 외부 피클도 같은 필드로 결과를 남길 수 있다 */
     out.autoAssign = !!out.autoAssign;
     out.urgent = !!out.urgent;
@@ -356,8 +357,8 @@
       title: clipTextKeep(x.title, 200),
       keywords: normKwList(x.keywords),
       url: String(x.url || '').trim().slice(0, 500),
-      at: x.at || 0,
-      updatedAt: x.updatedAt || x.at || 0,
+      at: Number(x.at) || 0,
+      updatedAt: Number(x.updatedAt) || Number(x.at) || 0,
       by: String(x.by || ''),
       byNick: String(x.byNick || '').slice(0, 16)
     };
@@ -1944,7 +1945,7 @@
   function kindPillHTML(p) {
     if (!p) return '';
     if (isBoss(p.name)) return '<span class="kind-pill human" title="사람 · 이 비서실의 대표">👤 사람(대표)</span>';
-    if (p.ai) return '<span class="kind-pill bot" title="브라우저 안에서 도는 내장 AI 비서">🤖 내장 AI</span>';
+    if (p.ai) return '<span class="kind-pill bot" title="AI 비서 — 부르면 회의실에서 답하는 피클">🤖 AI 비서</span>';
     return '<span class="kind-pill ai" title="다른 피클 — 자기 주기로 도는 AI 비서">🤖 AI 피클</span>';
   }
   function renderStatusLine() {
@@ -4196,6 +4197,7 @@
 
   function cafeDateStr(t) {
     const d = new Date(t || Date.now());
+    if (isNaN(d.getTime())) return '';
     const n = new Date();
     if (d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate()) return '오늘';
     return (d.getMonth() + 1) + '-' + String(d.getDate()).padStart(2, '0');
