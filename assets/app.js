@@ -2500,6 +2500,29 @@
     if (!m) return null;
     return { start: pos - m[2].length - 1, end: pos, q: m[2] };
   }
+  /* 오타 검사용 — @이름 뒤에 빈칸을 하나 썩어도 그 이름을 본다 */
+  function mtTypoToken() {
+    const ta = $('#chatInput');
+    if (!ta) return null;
+    const pos = typeof ta.selectionStart === 'number' ? ta.selectionStart : String(ta.value || '').length;
+    const before = String(ta.value || '').slice(0, pos);
+    const m = before.match(/(^|[\s\n])@([0-9A-Za-z가-힣ㄱ-ㅎ_]{2,12})\s?$/);
+    if (!m) return null;
+    const end = pos - (/\s$/.test(before) ? 1 : 0);
+    return { start: end - m[2].length - 1, end: end, q: m[2] };
+  }
+  /* @토큰을 주어진 글로 바꿔 끼운다 (자동완성·오타 교정 공용) */
+  function replaceMentionToken(tok, text) {
+    const ta = $('#chatInput');
+    if (!ta || !tok) return;
+    const v = String(ta.value || '');
+    ta.value = v.slice(0, tok.start) + text + v.slice(tok.end);
+    const pos = tok.start + text.length;
+    try { ta.setSelectionRange(pos, pos); } catch (e) { /* */ }
+    if (ta._grow) ta._grow();
+    paintPrivacyHint();
+    ta.focus();
+  }
   function mtCandidates(q) {
     const k = nickKeyOf(q);
     const out = [];
@@ -2535,18 +2558,10 @@
     el.hidden = false;
   }
   function applyMention(name) {
-    const ta = $('#chatInput');
     const tok = mtToken();
-    if (!ta || !tok) { closeMentionPop(); return; }
-    const v = String(ta.value || '');
-    const ins = '@' + name + ' ';
-    ta.value = v.slice(0, tok.start) + ins + v.slice(tok.end);
-    const pos = tok.start + ins.length;
-    try { ta.setSelectionRange(pos, pos); } catch (e) { /* */ }
+    if (!tok) { closeMentionPop(); return; }
     closeMentionPop();
-    ta.focus();
-    if (ta._grow) ta._grow();
-    paintPrivacyHint();
+    replaceMentionToken(tok, '@' + name + ' ');
   }
   function mtMove(d) {
     if (!mtPopOpen() || !mtPopNames.length) return;
@@ -2578,7 +2593,7 @@
   function checkMentionTypo() {
     const box = $('#mentionTypo');
     if (!box) return;
-    const tok = mtToken();
+    const tok = mtTypoToken();
     if (!tok || nickKeyOf(tok.q).length < 2) { box.hidden = true; return; }
     if (mtPopOpen()) { box.hidden = true; return; }   // 자동완성 목록이 열려 있으면 그걸 쓴다
     const q = nickKeyOf(tok.q);
@@ -3960,8 +3975,9 @@
         (ok ? '✅ ' : '☐ ') + esc(n) + (ok && rec && rec.note ? ' <i>' + esc(rec.note) + '</i>' : '') + '</span>';
     }).join('');
     const extra = members.length > 8 ? '<span class="pa-chip more">외 ' + (members.length - 8) + '명</span>' : '';
+    const mineIn = !!(me && members.some(function (n) { return sameNick(n, me.name); }));
     const mineDone = !!(me && ackedBy(p.id, me.name));
-    const btn = (me && !mineDone) ? '<button class="pa-btn" type="button" data-ackpin="' + esc(p.id) + '">🙋 확인</button>' : '';
+    const btn = (mineIn && !mineDone) ? '<button class="pa-btn" type="button" data-ackpin="' + esc(p.id) + '">🙋 확인</button>' : '';
     return '<div class="pin-acks">' +
       '<div class="pa-head"><b>✅ 확인 ' + done.length + '/' + members.length + '</b>' +
         (allDone ? '<span class="pa-all">전원 확인 완료</span>' : '') + btn + '</div>' +
@@ -5798,7 +5814,8 @@
       const b = e.target.closest('[data-mtfix]');
       if (!b) return;
       e.preventDefault();
-      applyMention(b.dataset.mtfix);
+      const tok = mtTypoToken();
+      if (tok) replaceMentionToken(tok, '@' + b.dataset.mtfix);
       typoEl.hidden = true;
     });
 
