@@ -4708,6 +4708,8 @@
     if (ta._grow) ta._grow();
     const c = $('#charCount');
     if (c) { c.textContent = '0 / ' + CHAT_TEXT_MAX; c.classList.remove('near'); }
+    paintPrivacyHint();      // 보낸 뒤에는 경고도 지운다
+    closeMentionPop();
   }
 
   /* ───────────── 🔒 방 비밀번호 (화면 잠금) ─────────────

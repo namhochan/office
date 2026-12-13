@@ -1495,3 +1495,15 @@ body.is-locked .topbar .topbtns, body.is-locked .topbar .roomchip { opacity: .35
 .pin-list li { flex-wrap: wrap; }
 .pin-list li .pin-acks { flex: 1 1 100%; order: 3; margin-top: 2px; }
 .pin-list li .icon-btn { order: 2; margin-left: auto; }
+
+/* 상단 버튼 — 모바일에서는 짧은 이름만 (헤더 높이 줄이기) */
+.topbtns .cs { display: none; }
+@media (max-width: 720px) {
+  .topbtns .cl { display: none; }
+  .topbtns .cs { display: inline; }
+  #btnInvite { flex: 0 0 auto; }
+  .topbtns .btn { padding: 4px 7px; }
+  .brand { flex: 1 1 auto; }
+  .brand-mark { display: none; }
+  .brand-text h1 { font-size: 13px; }
+}
