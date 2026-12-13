@@ -3964,7 +3964,15 @@
 
   /* 📌 안건 카드의 ✅ 확인 체크 — 방에 있는 피클마다 확인/미확인 */
   function pinAckHTML(p) {
+    /* 확인 대상 = 지금 방에 있는 피클 + (나갔어도) 이미 확인을 남긴 피클 */
     const members = pinMembers();
+    const acks = targetAcks(p.id);
+    Object.keys(acks).forEach(function (k) {
+      const nm = (acks[k] && acks[k].name) || k;
+      if (!nm) return;
+      if (members.some(function (x) { return nickKeyOf(x) === nickKeyOf(nm); })) return;
+      members.push(nm);
+    });
     if (!members.length) return '<div class="pin-acks"><span class="pa-empty">확인할 피클이 아직 없습니다 (접속하면 여기에 표시)</span></div>';
     const done = members.filter(function (n) { return ackedBy(p.id, n); });
     const allDone = done.length >= members.length;
